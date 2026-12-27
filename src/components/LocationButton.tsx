@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { BottomSheet, SheetOption } from "./BottomSheet";
 import { Caret, Locate, Pin } from "./Icons";
 import { CITIES, PRECISE_LABEL, distanceKm, type Place } from "@/lib/geo";
-import { currentPosition, gotPlace, locationAllowed, remembered, savePlace } from "@/lib/placeStore";
+import { currentPosition, gotPlace, locationPermission, remembered, savePlace } from "@/lib/placeStore";
 
 /** Far enough from where the list thinks you are to be worth redrawing it. */
 const MOVED_KM = 1.5;
@@ -28,31 +28,40 @@ export function LocationButton({ label, source, precise, here }: { label: string
   const settled = useRef(false);
 
   /**
-   * Once per load, before anybody has to think about it: if the permission is already granted,
-   * the position is simply read and the list follows the viewer from city to city. Failing that,
-   * a choice this browser remembers is written back as a cookie — the home-screen app and Safari
-   * do not share one, and Safari throws away the kind a script writes.
+   * Once per load, before anybody has to think about it: ask the device where it is, so the list
+   * follows the viewer from city to city instead of staying where they were last time.
+   *
+   * That is done whenever the permission is granted — and also whenever the viewer has given
+   * their position here before and the browser merely will not say, or has let the permission
+   * lapse, which phones do between visits. Asking again costs them at most the browser's own
+   * question; not asking leaves them looking at yesterday's cinemas. Only an outright refusal is
+   * respected. Failing that, a choice this browser remembers is written back as a cookie — the
+   * home-screen app and Safari do not share one, and Safari throws away the kind a script writes.
    */
   useEffect(() => {
     if (settled.current) return;
     settled.current = true;
     let cancelled = false;
     (async () => {
-      if (await locationAllowed()) {
+      const permission = await locationPermission();
+      const usedBefore = precise || remembered()?.label === PRECISE_LABEL;
+      if (permission === "granted" || (permission !== "denied" && usedBefore)) {
         const p = await currentPosition();
-        if (!gotPlace(p) || cancelled) return;
-        // Somebody who has allowed this once means it: the device wins over a city picked before,
-        // and over a guess made from the connection, however close either happens to be today.
-        if (precise && distanceKm(p, here) <= MOVED_KM) return setLive(true);
-        if (await savePlace(p)) {
-          setLive(true);
-          router.refresh();
+        if (cancelled) return;
+        if (gotPlace(p)) {
+          // Somebody who has allowed this once means it: the device wins over a city picked before,
+          // and over a guess made from the connection, however close either happens to be today.
+          if (precise && distanceKm(p, here) <= MOVED_KM) return setLive(true);
+          if (await savePlace(p)) {
+            setLive(true);
+            router.refresh();
+          }
+          return;
         }
-        return;
       }
-      if (source === "cookie") return;
+      if (source === "cookie" || cancelled) return;
       const kept = remembered();
-      if (kept && !cancelled && (await savePlace(kept))) router.refresh();
+      if (kept && (await savePlace(kept))) router.refresh();
     })();
     return () => { cancelled = true; };
   }, [here, source, precise, router]);

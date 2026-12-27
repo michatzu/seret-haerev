@@ -40,14 +40,16 @@ export async function savePlace(p: Place): Promise<boolean> {
   }
 }
 
-/** Has the viewer already allowed this site to see where they are? */
-export async function locationAllowed(): Promise<boolean> {
+/**
+ * What the browser says about the permission to see where the viewer is. "unknown" is a browser
+ * that will not say — Safari, for much of its life — which is not the same as "no".
+ */
+export async function locationPermission(): Promise<"granted" | "prompt" | "denied" | "unknown"> {
   try {
     const status = await navigator.permissions?.query({ name: "geolocation" as PermissionName });
-    return status?.state === "granted";
+    return status?.state ?? "unknown";
   } catch {
-    // Safari answered this query only from 16 onwards; older ones simply do not tell us.
-    return false;
+    return "unknown";
   }
 }
 

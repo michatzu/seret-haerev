@@ -43,10 +43,14 @@ export function FilterSentence({ q, venues, genres, showGenres = true }: { q: Qu
   const [open, setOpen] = useState<Key | null>(null);
   const close = useCallback(() => setOpen(null), []);
 
-  const go = (next: Query, keepOpen = false) => {
+  const go = (next: Query, keepOpen = false, explicitDay = false) => {
     if (open) track.filter(open, describe(open, next));
     if (!keepOpen) setOpen(null);
-    router.replace(`${pathname}${queryToSearch(next)}`, { scroll: false });
+    let search = queryToSearch(next);
+    // "Today" is the default and so is left out of the address — but an empty list on a bare
+    // address rolls over to tomorrow, and somebody who asked for today by name must get it.
+    if (explicitDay && next.day === "today") search += search ? "&day=today" : "?day=today";
+    router.replace(`${pathname}${search}`, { scroll: false });
   };
   const toggle = <T extends string>(arr: T[], v: T): T[] => (arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v]);
 
@@ -93,7 +97,7 @@ export function FilterSentence({ q, venues, genres, showGenres = true }: { q: Qu
 
       <BottomSheet open={open === "day"} onClose={close} title="יום">
         {(["today", "tomorrow", "d2", "d3", "week", "month"] as DayKey[]).map((d, i) => (
-          <SheetOption key={d} first={i === 0} selected={q.day === d} onSelect={() => go({ ...q, day: d, from: nextFrom(q, d), sort: nextSort(q, d) })}>
+          <SheetOption key={d} first={i === 0} selected={q.day === d} onSelect={() => go({ ...q, day: d, from: nextFrom(q, d), sort: nextSort(q, d) }, false, true)}>
             {dayLabel(d)}
           </SheetOption>
         ))}
