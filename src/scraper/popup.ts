@@ -38,7 +38,7 @@ const POPUP_VENUES: PopupVenue[] = [
   { id: "pop-levontin", chain: CHAIN, name: "לבונטין 7", city: "תל אביב", address: "לבונטין 7", lat: 32.06297, lng: 34.77557, kind: "boutique", url: "https://levontin7.com", match: /levontin ?7|לבונטין ?7/i },
   { id: "pop-tarab", chain: CHAIN, name: "טראב", city: "תל אביב", address: "הרצל 84", lat: 32.05614, lng: 34.76889, kind: "boutique", match: /\btarab\b|טראב/i },
   { id: "pop-matmon", chain: CHAIN, name: "מטמון", city: "תל אביב", address: "הרצל 70", lat: 32.05733, lng: 34.76986, kind: "boutique", match: /\bmatmon\b|מטמון/i },
-  { id: "pop-hameretz2", chain: CHAIN, name: "המרץ 2", city: "תל אביב", address: "המרץ 2", lat: 32.05585, lng: 34.77739, kind: "boutique", match: /hameretz ?2|המרץ ?2/i },
+  { id: "pop-hameretz2", chain: CHAIN, name: "לימבו (המרץ 2)", city: "תל אביב", address: "שביל המרץ 2", lat: 32.05198, lng: 34.77287, kind: "boutique", url: "https://hameretz2.org/limbo/", match: /hameretz ?2|המרץ ?2|לימבו|\blimbo\b/i },
   { id: "pop-purple", chain: CHAIN, name: "Purple House", city: "תל אביב", address: "שדרות ירושלים 32, יפו", lat: 32.05306, lng: 34.75664, kind: "boutique", match: /purple house/i },
   // Municipal halls that screen films. Each point is the municipality's own grid reference for the
   // hall, converted and checked against OpenStreetMap; Nominatim alone put Mandel in Ramat Gan and

@@ -23,6 +23,8 @@ function pageUrl(chain: string, id: string, title: string): string | undefined {
   if (chain === "cinematheque" && id.startsWith("jlm-node-")) return `https://jer-cin.org.il/he/node/${id.slice("jlm-node-".length)}`;
   // the Haifa festival's schedule carries no images either; its film pages do
   if (chain === "other" && id.startsWith("haifa-film-")) return `https://www.haifaff.co.il/%D7%A1%D7%A8%D7%98%D7%99%D7%9D/${id.slice("haifa-film-".length)}/x`;
+  // Cinema Spiegel puts a still on each film's page: for the few no catalogue has a poster of
+  if (chain === "other" && id.startsWith("spiegel-")) return `https://cinema.jsfs.co.il/?p=${id.slice("spiegel-".length)}`;
   if (chain === "cinematheque" && id.startsWith("sderot-movie-")) return `https://www.sderot-cin.org.il/movie/${id.slice("sderot-movie-".length)}`;
   void title;
   return undefined;

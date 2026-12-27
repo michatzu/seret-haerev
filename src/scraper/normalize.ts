@@ -43,7 +43,7 @@ function looseKey(k: string): string {
  * One edit apart, counting a swap of two adjacent letters as a single edit. Hebrew titles are
  * transliterated by ear, so the same film arrives as both "\u05d4\u05d9\u05de\u05dc\u05d0\u05d9\u05d4" and "\u05d4\u05d9\u05de\u05d0\u05dc\u05d9\u05d4".
  */
-function lev1(a: string, b: string): boolean {
+export function lev1(a: string, b: string): boolean {
   if (Math.abs(a.length - b.length) > 1) return false;
   let i = 0, j = 0, edits = 0;
   while (i < a.length && j < b.length) {

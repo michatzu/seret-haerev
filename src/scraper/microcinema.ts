@@ -31,7 +31,7 @@ const VENUES: (Omit<Venue, "chain" | "kind"> & { match: RegExp })[] = [
   { id: "mc-sdeboker", name: "מדרשת בן גוריון", city: "מדרשת בן גוריון", address: "מבנה הקהילה", lat: 30.85159, lng: 34.78258, match: /מדרשת בן גוריון/ },
 ];
 
-function decode(s: string): string {
+export function decode(s: string): string {
   return s
     .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
     .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))

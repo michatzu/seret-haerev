@@ -15,6 +15,8 @@ import { scrapeSmarticket } from "@/scraper/smarticket";
 import { scrapeBeitGabriel } from "@/scraper/betgabriel";
 import { scrapeJaffaCinema } from "@/scraper/jaffacinema";
 import { scrapeMicrocinema } from "@/scraper/microcinema";
+import { scrapeSpiegel } from "@/scraper/spiegel";
+import { scrapeLimbo } from "@/scraper/limbo";
 import { buildSnapshot, classifyAudience, mergeByTmdbId, mergeLabelledScreenings } from "@/scraper/normalize";
 import { carryForward } from "@/scraper/carry";
 import { rememberRetired } from "@/scraper/retired";
@@ -47,12 +49,15 @@ const tasks: { chain: Chain; label?: string; run: () => Promise<AdapterResult> }
   // ahead of the municipality, which lists the same nights at Rozin, some of them with no film named
   { chain: "other", label: "microcinema", run: scrapeMicrocinema },
   { chain: "other", label: "tlv city", run: scrapeTlvCity },
+  // ahead of Secret Tel Aviv, which lists some of the same nights by their English names
+  { chain: "other", label: "limbo", run: scrapeLimbo },
   { chain: "other", label: "secret tlv", run: scrapeSecretTelAviv },
   { chain: "other", label: "haifa festival", run: scrapeHaifaFestival },
   { chain: "other", label: "jerusalem theatre", run: () => scrapeJerusalemTheatre() },
   { chain: "other", label: "smarticket", run: scrapeSmarticket },
   { chain: "other", label: "beit gabriel", run: scrapeBeitGabriel },
   { chain: "other", label: "jaffa cinema", run: scrapeJaffaCinema },
+  { chain: "other", label: "cinema spiegel", run: scrapeSpiegel },
 ];
 
 async function main() {

@@ -7,13 +7,14 @@ import path from "node:path";
 import type { Film } from "@/lib/types";
 import { getJson, pool } from "./http";
 import { loadImdbRatings } from "./imdb";
+import { lev1 } from "./normalize";
 import { canonicalGenres, genreLabel } from "@/lib/genres";
 
 const TMDB = "https://api.themoviedb.org/3";
 const IMG = "https://image.tmdb.org/t/p";
 const CACHE_FILE = path.join(process.cwd(), "data", "enrich-cache.json");
 
-interface CacheEntry { v?: number; at: string; tmdbId?: number | null; data?: Enrichment; imdbRating?: number | null; imdbVotes?: number; imdbAt?: string }
+interface CacheEntry { v?: number; at: string; /** the names a film was not found by */ asked?: string; tmdbId?: number | null; data?: Enrichment; imdbRating?: number | null; imdbVotes?: number; imdbAt?: string }
 /**
  * Bumped whenever the rules below change what counts as a match. The cache outlives a deploy — it
  * is restored from the data branch on every run — so without this a fixed rule would keep handing
@@ -77,7 +78,10 @@ export async function enrichFilms(films: Film[]): Promise<{ matched: number; rat
     if (film.isEvent) return;
     const ck = film.id;
     let entry = cache[ck];
-    if (!entry || entry.v !== MATCH_VERSION || !fresh(entry.at, 14) || (entry.tmdbId === null && !fresh(entry.at, 2))) {
+    // A film not found by its Hebrew name alone is worth asking about again the moment another
+    // cinema lists it with its original name, or with a year.
+    const asked = [film.originalTitle ?? "", film.year ?? "", ...new Set([film.title, ...film.sources.map((s) => s.title)])].sort().join("|");
+    if (!entry || entry.v !== MATCH_VERSION || !fresh(entry.at, 14) || (entry.tmdbId === null && (!fresh(entry.at, 2) || entry.asked !== asked))) {
       // Read each candidate's details before accepting it, and never twice for the same film.
       const seen = new Map<number, Enrichment | undefined>();
       const detailsOf = async (id: number) => {
@@ -90,6 +94,7 @@ export async function enrichFilms(films: Film[]): Promise<{ matched: number; rat
       const was = entry?.tmdbId === (tmdbId ?? null) ? entry : undefined;
       entry = { v: MATCH_VERSION, at: new Date().toISOString(), tmdbId: tmdbId ?? null, imdbRating: was?.imdbRating, imdbVotes: was?.imdbVotes, imdbAt: was?.imdbAt };
       if (tmdbId) entry.data = await detailsOf(tmdbId);
+      else entry.asked = asked;
       cache[ck] = entry;
     }
     const d = entry.data;
@@ -195,6 +200,9 @@ async function findTmdbId(key: string, film: Film, accept: (id: number) => Promi
     // Endgame ("\u05e1\u05d5\u05e3 \u05d4\u05de\u05e9\u05d7\u05e7"). Require the winner to actually resemble what we asked for.
     const agrees = hits.find((h) => titlesAgree(q, h.title) || titlesAgree(q, h.original_title));
     if (agrees && await accept(agrees.id)) return agrees.id;
+    // "Band á Part" for "Bande à part": a letter off, but the only film of that very year to answer.
+    if (film.year && hits.length === 1 && Number(hits[0].release_date?.slice(0, 4)) === film.year
+      && (nearlySame(q, hits[0].title) || nearlySame(q, hits[0].original_title)) && await accept(hits[0].id)) return hits[0].id;
     // A hit that shares a word with the query without agreeing is the dangerous kind: a different
     // film whose name begins the same way. No shared word at all means TMDB answered through an
     // alternative title it holds on record, which is worth trusting.
@@ -246,6 +254,13 @@ function titlesAgree(a: string, b: string): boolean {
   // and "\u05d3\u05e8\u05d9\u05d9\u05d1" becomes Mulholland Drive, "\u05e4\u05ea\u05d0\u05d5\u05dd" becomes \u05e4\u05ea\u05d0\u05d5\u05dd 30 and "\u05d4\u05d7\u05ea\u05d5\u05e0\u05d4" becomes
   // \u05d4\u05d7\u05ea\u05d5\u05e0\u05d4 \u05d4\u05d2\u05d3\u05d5\u05dc\u05d4 \u2014 each of them a real, different film now playing somewhere else.
   return small.size >= 2 || big.size === 1;
+}
+
+/** The same number of words, two at least, each of them no more than a letter apart. Accents aside. */
+function nearlySame(a: string, b: string): boolean {
+  const bare = (t: string) => [...titleTokens(t.normalize("NFD").replace(/[\u0300-\u036f]/g, ""))];
+  const A = bare(a), B = bare(b);
+  return A.length >= 2 && A.length === B.length && A.every((w) => B.some((x) => w === x || (w.length >= 4 && lev1(w, x))));
 }
 
 /** Whether a hit answers the query with one of its own words, rather than through another title. */
