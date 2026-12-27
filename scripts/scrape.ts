@@ -4,7 +4,10 @@ import type { AdapterResult, Chain, RawScreening, Snapshot, SourceReport } from 
 import { PLANET, RAVHEN, scrapeCineworld } from "@/scraper/cineworld";
 import { scrapeCinemaCity, scrapeHot, scrapeMovieland } from "@/scraper/modulus";
 import { scrapeLev } from "@/scraper/lev";
-import { scrapeCinematheques } from "@/scraper/cinematheques";
+import {
+  scrapeHaifaCinematheque, scrapeHerzliyaCinematheque, scrapeHolonCinematheque,
+  scrapeJerusalemCinematheque, scrapeSderotCinematheque, scrapeTelAvivCinematheque,
+} from "@/scraper/cinematheques";
 import { scrapeSecretTelAviv, scrapeTlvCity } from "@/scraper/popup";
 import { scrapeHaifaFestival, scrapeJerusalemTheatre } from "@/scraper/festivals";
 import { saveGeocodeCache } from "@/scraper/geocode";
@@ -23,7 +26,8 @@ import { checkHealth } from "@/scraper/health";
  * Every source the scraper reads, each with its own label. A source is the unit that is carried
  * forward when it fails and that the health check watches, so two feeds are two sources even when
  * they fill the same kind of venue: the municipality and Secret Tel Aviv were once one, and a
- * timeout on one took its venues off the site while the other kept the pair counted as read.
+ * timeout on one took its venues off the site while the other kept the pair counted as read. The six
+ * cinematheques share a chain and nothing else, so each is its own as well.
  * Where two sources list the same venue at the same minute, the one earlier here wins it.
  */
 const tasks: { chain: Chain; label?: string; run: () => Promise<AdapterResult> }[] = [
@@ -33,7 +37,12 @@ const tasks: { chain: Chain; label?: string; run: () => Promise<AdapterResult> }
   { chain: "hot", run: scrapeHot },
   { chain: "movieland", run: scrapeMovieland },
   { chain: "lev", run: scrapeLev },
-  { chain: "cinematheque", run: scrapeCinematheques },
+  { chain: "cinematheque", label: "jerusalem cinematheque", run: () => scrapeJerusalemCinematheque() },
+  { chain: "cinematheque", label: "haifa cinematheque", run: scrapeHaifaCinematheque },
+  { chain: "cinematheque", label: "tel aviv cinematheque", run: () => scrapeTelAvivCinematheque() },
+  { chain: "cinematheque", label: "holon cinematheque", run: () => scrapeHolonCinematheque() },
+  { chain: "cinematheque", label: "herzliya cinematheque", run: () => scrapeHerzliyaCinematheque() },
+  { chain: "cinematheque", label: "sderot cinematheque", run: () => scrapeSderotCinematheque() },
   { chain: "other", label: "tlv city", run: scrapeTlvCity },
   { chain: "other", label: "secret tlv", run: scrapeSecretTelAviv },
   { chain: "other", label: "haifa festival", run: scrapeHaifaFestival },
@@ -115,7 +124,7 @@ async function main() {
   const out = path.join(process.cwd(), "data", "snapshot.json");
   await mkdir(path.dirname(out), { recursive: true });
   await writeFile(out, JSON.stringify(snapshot));
-  for (const r of reports) console.log(`${r.ok ? "ok " : "ERR"} ${r.chain.padEnd(17)} films=${String(r.films).padStart(4)} screenings=${String(r.screenings).padStart(5)} ${r.ms}ms ${r.error ?? ""}`);
+  for (const r of reports) console.log(`${r.ok ? "ok " : "ERR"} ${r.chain.padEnd(22)} films=${String(r.films).padStart(4)} screenings=${String(r.screenings).padStart(5)} ${r.ms}ms ${r.error ?? ""}`);
   for (const p of snapshot.health.problems) console.log(`health: ${p}`);
   console.log(`snapshot: ${snapshot.films.length} films, ${snapshot.screenings.length} screenings, ${snapshot.venues.length} venues, ${retired} names kept for films that left -> ${path.relative(process.cwd(), out)}`);
 }

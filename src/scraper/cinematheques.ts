@@ -2,7 +2,7 @@
 import type { AdapterResult, RawFilm, RawScreening, Venue } from "@/lib/types";
 import { VENUE_BY_ID } from "@/data/venues";
 import { localIsoToIso, ymdPlusDays, zonedToIso as zonedIso } from "@/lib/tz";
-import { getText, pool } from "./http";
+import { getFragment, getText, pool } from "./http";
 import { shortHash } from "@/lib/text";
 import { looksLikeEvent } from "./modulus";
 
@@ -159,23 +159,6 @@ export async function scrapeHaifaCinematheque(): Promise<AdapterResult> {
   return { chain: "cinematheque", venues: [venue], films: [...films.values()], screenings };
 }
 
-/** Runs every cinematheque parser; a failure in one does not hide the others. */
-export async function scrapeCinematheques(): Promise<AdapterResult> {
-  const parts = await Promise.allSettled([
-    scrapeJerusalemCinematheque(), scrapeHaifaCinematheque(), scrapeTelAvivCinematheque(),
-    scrapeHolonCinematheque(), scrapeHerzliyaCinematheque(), scrapeSderotCinematheque(),
-  ]);
-  for (const p of parts) if (p.status === "rejected") console.warn("  cinematheque source failed:", p.reason instanceof Error ? p.reason.message : p.reason);
-  const ok = parts.filter((p): p is PromiseFulfilledResult<AdapterResult> => p.status === "fulfilled").map((p) => p.value);
-  if (!ok.length) throw new Error(parts.map((p) => (p.status === "rejected" ? String(p.reason) : "")).join("; "));
-  return {
-    chain: "cinematheque",
-    venues: ok.flatMap((r) => r.venues),
-    films: ok.flatMap((r) => r.films),
-    screenings: ok.flatMap((r) => r.screenings),
-  };
-}
-
 /* ---------------- Tel Aviv (WordPress theme ajax: the dates, then each day's calendar) ---------------- */
 const TA_VENUE = "cinematheque-ta";
 const TA_AJAX = "https://www.cinema.co.il/wp-content/themes/cinematheque_new_theme/ajax_data.php";
@@ -216,11 +199,12 @@ export async function scrapeTelAvivCinematheque(days = HORIZON_DAYS): Promise<Ad
   const venue = VENUE_BY_ID.get(TA_VENUE)!;
   const last = ymdPlusDays(days);
   // every date that has a screening: a month of days, then the odd course meeting months ahead
-  const dates = [...new Set(options(await getText(`${TA_AJAX}?action=get_dates_all&lang=he`)).map((d) => d.date ?? ""))].filter((d) => d && d >= ymdPlusDays(0) && d <= last);
+  const dates = [...new Set(options(await getFragment(`${TA_AJAX}?action=get_dates_all&lang=he`)).map((d) => d.date ?? ""))].filter((d) => d && d >= ymdPlusDays(0) && d <= last);
+  if (!dates.length) throw new Error("no dates in the Tel Aviv cinematheque's calendar");
   // the calendar answers for a whole day at once: titles, times and order links
   const rows: { date: string; label: string; page: string; time: string; order?: string }[] = [];
   const results = await pool(dates, 3, async (date) => {
-    const html = (await getText(`${TA_AJAX}?action=get_cal_data1&ids=&date=${date}&lang=he`)).split("@")[0];
+    const html = (await getFragment(`${TA_AJAX}?action=get_cal_data1&ids=&date=${date}&lang=he`)).split("@")[0];
     for (const entry of html.split('<div class="calentry">').slice(1)) {
       const link = /<span class="s1"><a href=['"]([^'"]+)['"]>([^<]*)<\/a>/.exec(entry);
       const label = link ? decode(link[2]).replace(/\s+/g, " ").trim() : "";
@@ -295,7 +279,7 @@ export async function scrapeHolonCinematheque(days = HORIZON_DAYS): Promise<Adap
   for (let page = 1; page <= HOLON_MAX_PAGES; page++) {
     let batch: HolonPost[];
     try {
-      batch = JSON.parse(await getText(`${HOLON_API}?per_page=100&orderby=modified&order=desc&page=${page}&_fields=${HOLON_FIELDS}`)) as HolonPost[];
+      batch = JSON.parse(await getFragment(`${HOLON_API}?per_page=100&orderby=modified&order=desc&page=${page}&_fields=${HOLON_FIELDS}`)) as HolonPost[];
     } catch (e) {
       if (page === 1) throw e;
       break; // past the last page WordPress answers 400
@@ -384,7 +368,7 @@ export async function scrapeHerzliyaCinematheque(days = HORIZON_DAYS): Promise<A
   for (let page = 1; page <= HERZ_MAX_PAGES; page++) {
     let batch: typeof posts;
     try {
-      batch = JSON.parse(await getText(`${HERZ_API}?per_page=100&orderby=date&order=desc&page=${page}&_fields=id,title,link`)) as typeof posts;
+      batch = JSON.parse(await getFragment(`${HERZ_API}?per_page=100&orderby=date&order=desc&page=${page}&_fields=id,title,link`)) as typeof posts;
     } catch (e) {
       if (page === 1) throw e;
       break; // past the last page WordPress answers 400

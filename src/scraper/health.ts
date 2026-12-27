@@ -14,8 +14,16 @@
  */
 import type { Health, Snapshot, SourceReport } from "@/lib/types";
 
-/** Hours without a successful read before a source is a problem. */
-const STALE_HOURS = 3;
+/**
+ * Hours without a successful read before a source is a problem.
+ *
+ * The workflow asks to run hourly, but GitHub starts it when it can: over December the runs were
+ * seven hours apart at the median and twenty-one at the longest, so at three hours a single miss was
+ * always a problem, and always an email. One miss is what carrying the last schedule is for. Half of
+ * the day that lasts (MAX_AGE_HOURS in carry.ts) is late enough for the source to have failed twice,
+ * and early enough to be told while its cinemas are still on the site.
+ */
+const STALE_HOURS = 12;
 /** Read only from the home machine, once a day when it is on (scripts/refresh-local.sh). */
 const HOME_ONLY_STALE_HOURS: Record<string, number> = { movieland: 48, "jaffa cinema": 48 };
 /** A source whose screenings fall below this share of the previous run's, from at least MIN_BASE. */

@@ -10,7 +10,7 @@
 import type { AdapterResult, Attr, RawFilm, RawScreening } from "@/lib/types";
 import { LEV_BRANCHES, VENUES } from "@/data/venues";
 import { zonedToIso, ymdPlusDays } from "@/lib/tz";
-import { getText, pool } from "./http";
+import { getFragment, pool } from "./http";
 
 const AJAX = "https://www.lev.co.il/wp-content/themes/lev/ajax_data.php";
 const ORDER_RE = /<a\s+href="(https:\/\/www\.lev\.co\.il\/order\/\?pcode=(\d+)&(?:amp;)?loc=(\d+))"[^>]*class="topmenua"[^>]*>\s*([^<]+?)\s*<span>\s*(\d{1,2}):(\d{2})\s*<\/span>/;
@@ -27,7 +27,7 @@ export async function scrapeLev(days = 45): Promise<AdapterResult> {
   const seen = new Map<string, Set<string>>(LEV_BRANCHES.map((b) => [b.venueId, new Set<string>()]));
 
   async function readDay({ loc, venueId }: Branch, date: string): Promise<void> {
-    const html = (await getText(`${AJAX}?clang=he&action=movie_on_location_new&loc=${encodeURIComponent(loc)}&date=${date}`)).replace(/<!--[\s\S]*?-->/g, "");
+    const html = (await getFragment(`${AJAX}?clang=he&action=movie_on_location_new&loc=${encodeURIComponent(loc)}&date=${date}`)).replace(/<!--[\s\S]*?-->/g, "");
     const [y, m, d] = date.split("-").map(Number);
     for (const block of html.split("<li")) {
       const order = ORDER_RE.exec(block);
@@ -57,8 +57,14 @@ export async function scrapeLev(days = 45): Promise<AdapterResult> {
   const week = Math.min(days, WEEK);
   const jobs = LEV_BRANCHES.flatMap((b) => Array.from({ length: week }, (_, i) => ({ b, date: ymdPlusDays(i) })));
   const results = await pool(jobs, 4, ({ b, date }) => readDay(b, date));
-  const failed = results.filter((r) => r.status === "rejected").length;
-  if (failed && failed === results.length) throw new Error(`all ${failed} Lev requests failed`);
+  const failures = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+  if (failures.length && failures.length === results.length) {
+    const why: unknown = failures[0].reason;
+    throw new Error(`all ${failures.length} Lev requests failed: ${why instanceof Error ? why.message : why}`);
+  }
+  // Seven cinemas with nothing on for eight days is not a quiet week, it is a schedule we were not
+  // shown. Saying so keeps the last one on the site (src/scraper/carry.ts).
+  if (!screenings.length) throw new Error("no screenings at any Lev branch this week");
 
   // Two branches at a time, two days each: the same four requests in flight as the week above.
   await pool(LEV_BRANCHES, 2, async (b) => {
@@ -77,7 +83,7 @@ export async function scrapeLev(days = 45): Promise<AdapterResult> {
 
 /** Every film a branch is selling tickets for, by the title its schedule uses. */
 async function titlesOnSale(loc: string): Promise<string[]> {
-  const html = (await getText(`${AJAX}?action=get_movies&passval=${encodeURIComponent(loc)}`)).replace(/<!--[\s\S]*?-->/g, "");
+  const html = (await getFragment(`${AJAX}?action=get_movies&passval=${encodeURIComponent(loc)}`)).replace(/<!--[\s\S]*?-->/g, "");
   const titles = [...html.matchAll(OPTION_RE)].map((m) => normTitle(decodeEntities(m[1])));
   if (!titles.length) throw new Error(`Lev ${loc}: empty film list`);
   return titles;

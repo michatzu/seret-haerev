@@ -48,6 +48,23 @@ export async function getJson<T>(url: string, init: RequestInit = {}): Promise<T
   }
 }
 
+/**
+ * The text of an endpoint that only ever sends a piece of a page or some JSON.
+ *
+ * When a whole page comes back instead, it is the site's own wall — a robot check, a maintenance
+ * notice — and it arrives as a success. Read as a schedule it is a cinema with nothing on, which is
+ * how Lev and two cinematheques went off the site while every source was reported as read. The
+ * page's title goes in the error, so the log says what was actually sent.
+ */
+export async function getFragment(url: string, init: RequestInit = {}): Promise<string> {
+  const text = await getText(url, init);
+  if (/^\s*<(?:!doctype|html)\b/i.test(text)) {
+    const title = /<title[^>]*>([^<]*)/i.exec(text)?.[1]?.replace(/\s+/g, " ").trim();
+    throw new Error(`a whole page${title ? ` ("${title.slice(0, 60)}")` : ""} instead of data from ${new URL(url).host}`);
+  }
+  return text;
+}
+
 /** Run tasks with limited concurrency, keeping order. */
 export async function pool<T, R>(items: T[], limit: number, fn: (item: T, i: number) => Promise<R>): Promise<PromiseSettledResult<R>[]> {
   const results: PromiseSettledResult<R>[] = new Array(items.length);
