@@ -39,7 +39,7 @@ function decode(s: string): string {
 const text = (html: string) => decode(html.replace(/<[^>]*>/g, " "));
 
 /** The first language the card names, as the code the rest of the site uses. */
-const LANGUAGES: Record<string, string> = {
+export const LANGUAGES: Record<string, string> = {
   עברית: "he", אנגלית: "en", צרפתית: "fr", ספרדית: "es", איטלקית: "it", גרמנית: "de", יפנית: "ja",
   קוריאנית: "ko", פולנית: "pl", נורווגית: "no", שוודית: "sv", דנית: "da", פורטוגזית: "pt", רוסית: "ru",
   ערבית: "ar", מנדרינית: "zh", קנטונזית: "cn", טורקית: "tr", פרסית: "fa", הונגרית: "hu", יוונית: "el",

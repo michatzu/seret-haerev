@@ -14,6 +14,7 @@ import { saveGeocodeCache } from "@/scraper/geocode";
 import { scrapeSmarticket } from "@/scraper/smarticket";
 import { scrapeBeitGabriel } from "@/scraper/betgabriel";
 import { scrapeJaffaCinema } from "@/scraper/jaffacinema";
+import { scrapeMicrocinema } from "@/scraper/microcinema";
 import { buildSnapshot, classifyAudience, mergeByTmdbId, mergeLabelledScreenings } from "@/scraper/normalize";
 import { carryForward } from "@/scraper/carry";
 import { rememberRetired } from "@/scraper/retired";
@@ -43,6 +44,8 @@ const tasks: { chain: Chain; label?: string; run: () => Promise<AdapterResult> }
   { chain: "cinematheque", label: "holon cinematheque", run: () => scrapeHolonCinematheque() },
   { chain: "cinematheque", label: "herzliya cinematheque", run: () => scrapeHerzliyaCinematheque() },
   { chain: "cinematheque", label: "sderot cinematheque", run: () => scrapeSderotCinematheque() },
+  // ahead of the municipality, which lists the same nights at Rozin, some of them with no film named
+  { chain: "other", label: "microcinema", run: scrapeMicrocinema },
   { chain: "other", label: "tlv city", run: scrapeTlvCity },
   { chain: "other", label: "secret tlv", run: scrapeSecretTelAviv },
   { chain: "other", label: "haifa festival", run: scrapeHaifaFestival },

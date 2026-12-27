@@ -52,6 +52,10 @@ const POPUP_VENUES: PopupVenue[] = [
   { id: "pop-hadash", chain: CHAIN, name: "מרכז ספורט ״חדש״", city: "תל אביב", address: "אהבת ציון 17", lat: 32.08996, lng: 34.79449, kind: "boutique", match: /מרכז ספורט\s*["״]?חדש/ },
   { id: "pop-cameri", chain: CHAIN, name: "תיאטרון הקאמרי", city: "תל אביב", address: "שדרות שאול המלך 19", lat: 32.07701, lng: 34.78453, kind: "boutique", match: /תי?אטרון הקאמרי|cameri theat/i },
   { id: "pop-ariela", chain: CHAIN, name: "בית אריאלה", city: "תל אביב", address: "שדרות שאול המלך 25", lat: 32.07668, lng: 34.78628, kind: "boutique", match: /בית אריאלה|beit ariela/i },
+  // Microcinema's regular halls (see microcinema.ts); the bus stops outside Beit Barbur carry its name
+  { id: "pop-barbur", chain: CHAIN, name: "בית בארבור", city: "תל אביב", address: "דרך ההגנה 135", lat: 32.0534, lng: 34.8019, kind: "boutique", match: /בארבור|בית ברבור/ },
+  { id: "pop-bneibrith", chain: CHAIN, name: "מרכז קהילתי בני ברית", city: "תל אביב", address: "אייזיק חריף 23, יפו", lat: 32.03253, lng: 34.74774, kind: "boutique", match: /מרכז קהילתי בני ברית/ },
+  { id: "pop-duhl", chain: CHAIN, name: "מרכז דוהל", city: "תל אביב", address: "התקווה 76", lat: 32.0495, lng: 34.78913, kind: "boutique", match: /מרכז (?:קהילתי )?דוהל/ },
   { id: "pop-hatzuk", chain: CHAIN, name: "מרכז קהילתי הצוק", city: "תל אביב", address: "גלילות", lat: 32.14196, lng: 34.79973, kind: "boutique", match: /מרכז קהילתי הצוק/ },
 ];
 
@@ -100,6 +104,12 @@ async function resolveVenue(rawName: string, address = "", city = "\u05ea\u05dc 
     : null;
   resolved.set(key, venue);
   return venue;
+}
+
+/** A place already in the table above, for another source that screens in the same halls. */
+export function knownVenue(name: string): Venue | null {
+  const v = findVenue(name);
+  return v ? toVenue(v) : null;
 }
 
 /* ------------------------------------------------- Tel Aviv municipality */
@@ -205,6 +215,8 @@ function cleanEventTitle(raw: string, place = ""): string | null {
   if (atPlace?.test(s) && SERIES_LABEL.test(s.replace(atPlace, ""))) return null;
   if (s.length < 2 || s.length > 90) return null;
   if (/^קולנוע\s+הפסגה/.test(s)) return null; // the umbrella record, not a film
+  // "מיקרוסינמה בוקר ברוזין": the night is booked and its film is not; microcinema.ts lists it by name
+  if (/^מיקרוסינמה(?:\s+(?:בוקר|ערב))?\s+\S+$/.test(s)) return null;
   return s;
 }
 
