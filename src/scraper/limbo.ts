@@ -29,12 +29,13 @@ function eventOf(html: string): LdEvent | null {
 
 /**
  * "הקוסם מארץ עוץ (1939)", "הכוכב הכחול + גור בנטביץ׳": the film, then its year or the guest who talks
- * after it. "ג׳וקר 1 + ג׳וקר 2" is a double bill, listed under its own name rather than as either film.
+ * after it. "ג׳וקר 1 + ג׳וקר 2" is a double bill: at the hour announced it is the first film that starts.
  */
 function filmOf(raw: string): { title: string; year?: number; programme: boolean } {
   const parts = raw.split(/\s+\+\s+/).map((s) => s.trim()).filter(Boolean);
   const series = (s: string) => s.replace(/\s*\d+$/, "");
   const double = parts.length > 1 && parts.every((p) => /\d$/.test(p) && series(p) === series(parts[0]));
+  if (double && / 1$/.test(parts[0])) return { title: series(parts[0]), programme: false };
   if (double || /פסטיבל|מרתון/.test(raw)) return { title: raw, programme: true };
   const year = /\s*\(((?:19|20)\d{2})\)\s*$/.exec(parts[0]);
   return { title: year ? parts[0].slice(0, year.index) : parts[0], year: year ? Number(year[1]) : undefined, programme: false };
@@ -63,7 +64,9 @@ export async function scrapeLimbo(): Promise<AdapterResult> {
     const startsAt = event?.startDate ?? listed;
     if (!startsAt || !(Date.parse(startsAt) > now - 3600_000)) continue;
 
-    const { title, year: named, programme } = filmOf(name);
+    const { title: typed, year: named, programme } = filmOf(name);
+    // "the big sleep", typed without capitals
+    const title = /[א-תA-Z]/.test(typed) ? typed : typed.replace(/(^|\s)[a-z]/g, (c) => c.toUpperCase());
     const mentioned = [...(event?.description ?? "").matchAll(/\(((?:19|20)\d{2})\)/g)];
     const filmId = `limbo-${shortHash(title)}`;
     films.set(filmId, {
