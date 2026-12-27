@@ -10,6 +10,7 @@ import { getPlace } from "@/lib/location";
 import { genreOptions, venueOptions } from "@/lib/options";
 import { buildList, parseQuery, queryToSearch } from "@/lib/query";
 import { Freshness } from "@/components/Freshness";
+import { HomeScreenHowTo } from "@/components/HomeScreenHowTo";
 
 export const dynamic = "force-dynamic";
 
@@ -51,7 +52,11 @@ export default async function Home(props: PageProps<"/">) {
           </LazyGroup>
         </div>
 
-        <p className="flex flex-wrap justify-center gap-x-2 pt-4 text-center text-[12px] text-muted">
+        <div className="flex flex-col pt-4">
+          <HomeScreenHowTo />
+        </div>
+
+        <p className="flex flex-wrap justify-center gap-x-2 pt-1 text-center text-[12px] text-muted">
           <Freshness generatedAt={data.snapshot.generatedAt} now={now} />
           <span>·</span>
           <Link href="/about" className="underline decoration-dotted">אודות</Link>
