@@ -109,6 +109,29 @@ interface SmShow {
 
 const DAYS = 45;
 
+export interface TicketEvent { id: number; title: string; startsAt: string; url: string; soldOut: boolean }
+
+/**
+ * What a cinema's own ticket shop sells, by event: the hour a seat is actually sold for, and the page
+ * that sells it. A cinematheque whose own site is vague about either is settled by this.
+ */
+export async function ticketEvents(tenant: string): Promise<TicketEvent[]> {
+  const host = `${tenant}.smarticket.co.il`;
+  const shows = await getJson<SmShow[]>(`https://${host}/api/shows`);
+  if (!Array.isArray(shows)) throw new Error(`${tenant}: unexpected payload`);
+  return shows.flatMap((show) => (show.events ?? []).flatMap((e) => {
+    const startsAt = eventTime(e);
+    if (!startsAt || e.visibility === false) return [];
+    return [{ id: e.id, title: (e.title || show.title || "").replace(/\s+/g, " ").trim(), startsAt, url: `https://${host}${e.permalink ?? `/show/${show.id}`}`, soldOut: e.tickets_available === false }];
+  }));
+}
+
+function eventTime(e: SmEvent): string | undefined {
+  const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(e.show_date ?? "");
+  const hm = /^(\d{1,2}):(\d{2})/.exec(e.show_time ?? "");
+  return d && hm ? zonedToIso(+d[1], +d[2], +d[3], +hm[1], +hm[2]) : undefined;
+}
+
 async function scrapeTenant(t: SmTenant): Promise<AdapterResult> {
   const host = t.tenant.includes(".") ? t.tenant : `${t.tenant}.smarticket.co.il`;
   const shows = await getJson<SmShow[]>(`https://${host}/api/shows`);
@@ -128,10 +151,8 @@ async function scrapeTenant(t: SmTenant): Promise<AdapterResult> {
 
     for (const e of show.events ?? []) {
       if (e.visibility === false) continue;
-      const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(e.show_date ?? "");
-      const hm = /^(\d{1,2}):(\d{2})/.exec(e.show_time ?? "");
-      if (!d || !hm) continue;
-      const startsAt = zonedToIso(+d[1], +d[2], +d[3], +hm[1], +hm[2]);
+      const startsAt = eventTime(e);
+      if (!startsAt) continue;
       const at = Date.parse(startsAt);
       if (!Number.isFinite(at) || at < now - 3600_000 || at > horizon) continue;
 

@@ -1,10 +1,11 @@
 /** Cinematheques publish plain HTML schedules; each one gets a small parser. */
 import type { AdapterResult, RawFilm, RawScreening, Venue } from "@/lib/types";
 import { VENUE_BY_ID } from "@/data/venues";
-import { localIsoToIso, ymdPlusDays, zonedToIso as zonedIso } from "@/lib/tz";
+import { localIsoToIso, ymdInIsrael, ymdPlusDays, zonedToIso as zonedIso } from "@/lib/tz";
 import { getFragment, getText, pool } from "./http";
-import { shortHash } from "@/lib/text";
+import { normalizeTitle, shortHash } from "@/lib/text";
 import { looksLikeEvent } from "./modulus";
+import { ticketEvents, type TicketEvent } from "./smarticket";
 import { herzliyaPage, jerusalemPage, readPages, telAvivPage, type PageFacts } from "./pages";
 
 /**
@@ -416,18 +417,22 @@ async function herzliyaPages(): Promise<Map<string, string>> {
   return out;
 }
 
+interface HerzListed { at: [number, number, number, number, number]; link?: string }
 /**
  * The date in a screening's title is typed by hand and can be wrong ("6.10 21:30" for a screening
- * on 6.11); the home page lists every screening by post id with the date from its own field.
+ * on 6.11); the home page lists every screening by post id with the date from its own field, and
+ * links it to its film's page. A screening's own address, which the API gives, is a page that does
+ * not exist: every one of them answers 404.
  */
-async function herzliyaDates(): Promise<Map<string, [number, number, number, number, number]>> {
-  const out = new Map<string, [number, number, number, number, number]>();
+async function herzliyaListed(): Promise<Map<string, HerzListed>> {
+  const out = new Map<string, HerzListed>();
   try {
     const html = await getText(HERZ_HOME);
     const items = html.split(/<div class="jet-listing-grid__item[^"]*" data-post-id="(\d+)"/);
     for (let i = 1; i + 1 < items.length; i += 2) {
       const m = /__content"\s*>\s*(\d{2})\/(\d{2})\/(\d{4})\s+(\d{1,2}):(\d{2})\s*</.exec(items[i + 1]);
-      if (m && !out.has(items[i])) out.set(items[i], [+m[3], +m[2], +m[1], +m[4], +m[5]]);
+      const link = /href="(https:\/\/www\.hcinema\.org\.il\/movies\/[^"]+)"/.exec(items[i + 1])?.[1];
+      if (m && !out.has(items[i])) out.set(items[i], { at: [+m[3], +m[2], +m[1], +m[4], +m[5]], link: link && decode(link) });
     }
   } catch {
     /* the titles' own dates will do */
@@ -437,13 +442,14 @@ async function herzliyaDates(): Promise<Map<string, [number, number, number, num
 
 export async function scrapeHerzliyaCinematheque(days = HORIZON_DAYS): Promise<AdapterResult> {
   const venue = VENUE_BY_ID.get(HERZ_VENUE)!;
-  const datesById = herzliyaDates();
+  const listedById = herzliyaListed();
+  const onSale = ticketEvents("hcinema").catch((): TicketEvent[] => []); // the film's page will do
   const pageByTitle = herzliyaPages();
-  const posts: { id: number; title?: { rendered?: string }; link?: string }[] = [];
+  const posts: { id: number; title?: { rendered?: string } }[] = [];
   for (let page = 1; page <= HERZ_MAX_PAGES; page++) {
     let batch: typeof posts;
     try {
-      batch = JSON.parse(await getFragment(`${HERZ_API}?per_page=100&orderby=date&order=desc&page=${page}&_fields=id,title,link`)) as typeof posts;
+      batch = JSON.parse(await getFragment(`${HERZ_API}?per_page=100&orderby=date&order=desc&page=${page}&_fields=id,title`)) as typeof posts;
     } catch (e) {
       if (page === 1) throw e;
       break; // past the last page WordPress answers 400
@@ -451,7 +457,7 @@ export async function scrapeHerzliyaCinematheque(days = HORIZON_DAYS): Promise<A
     posts.push(...batch);
     if (batch.length < 100) break;
   }
-  const listed = await datesById;
+  const listed = await listedById;
   const linkOf = await pageByTitle;
   const films = new Map<string, RawFilm>();
   const rows: { id: number; raw: string; startsAt: string; link?: string }[] = [];
@@ -464,7 +470,7 @@ export async function scrapeHerzliyaCinematheque(days = HORIZON_DAYS): Promise<A
     const when = listed.get(String(post.id));
     let startsAt: string;
     try {
-      if (when) startsAt = zonedIso(...when);
+      if (when) startsAt = zonedIso(...when.at);
       else if (m) {
         const day = Number(m[1]), month = Number(m[2]);
         // the title carries no year: pick the one that puts the screening in the coming window
@@ -474,19 +480,27 @@ export async function scrapeHerzliyaCinematheque(days = HORIZON_DAYS): Promise<A
     const t = new Date(startsAt).getTime();
     if (!Number.isFinite(t) || t < now.getTime() - 3600_000 || t > horizon) continue;
     const raw = (m ? m[5] : full).trim();
-    if (raw) rows.push({ id: post.id, raw, startsAt, link: post.link });
+    if (raw) rows.push({ id: post.id, raw, startsAt, link: when?.link });
   }
   rows.sort((a, b) => a.startsAt.localeCompare(b.startsAt));
   const pageOf = (raw: string) => linkOf.get(raw) ?? linkOf.get(herzFilmName(raw)) ?? "";
   const pages = await readPages(rows.map((r) => pageOf(r.raw)).filter(Boolean), herzliyaPage);
+  const sold = await onSale;
+  /** The page that sells this very screening: the same minute, and the same film by name. */
+  const ticketOf = (title: string, startsAt: string) => {
+    const name = normalizeTitle(title);
+    return sold.find((e) => e.startsAt === startsAt && (normalizeTitle(e.title).includes(name) || name.includes(normalizeTitle(herzFilmName(e.title)))));
+  };
   const screenings = rows.map((r): RawScreening => {
     const page = pages.get(pageOf(r.raw));
     const title = herzFilmName(r.raw);
     const filmId = `herz-${shortHash(title.toLowerCase())}`;
     if (!films.has(filmId)) films.set(filmId, { chain: "cinematheque", sourceId: filmId, title, ...fromPage(page), isEvent: HERZ_EVENT.test(r.raw) || (!page?.year && looksLikeEvent(title)) });
+    const ticket = ticketOf(title, r.startsAt);
     return {
       chain: "cinematheque", sourceId: `herz-${r.id}`, sourceFilmId: filmId, venueId: HERZ_VENUE, startsAt: r.startsAt,
-      attrs: TALK.test(r.raw) ? ["talk"] : [], bookingUrl: r.link || "https://www.hcinema.org.il",
+      attrs: TALK.test(r.raw) ? ["talk"] : [], soldOut: ticket?.soldOut || undefined,
+      bookingUrl: ticket?.url || r.link || pageOf(r.raw) || HERZ_HOME,
     };
   });
   return { chain: "cinematheque", venues: [venue], films: [...films.values()], screenings };
@@ -505,27 +519,44 @@ function pickYear(month: number, day: number, now: Date): number {
   return best;
 }
 
-/* ---------------- Sderot (Drupal listing with real UTC <time> elements) ---------------- */
+/* ---------------- Sderot (Drupal listing, with its ticket shop for the hour) ---------------- */
 const SDEROT_VENUE = "cinematheque-sderot";
 /** <div class="title"><a href="/movie/1471">בחזרה מההימלאיה | Valle de sombras</a></div> */
 const SDEROT_TITLE = /<div class="title">\s*<a[^>]*>([^<]{2,160})<\/a>/;
-const SDEROT_TIME = /<time[^>]+datetime="(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)"/;
+const SDEROT_TIME = /<time[^>]+datetime="(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)"[^>]*>\s*(\d{1,2}):(\d{2})\s*</;
 const SDEROT_TICKETS = /<a[^>]+href="(https:\/\/sderot-cin\.smarticket[^"]+)"/;
+
+/**
+ * The attribute is not to be trusted: some rows carry true UTC (17:30Z, shown as 19:30) and some the
+ * local hour with a Z on it (19:30Z, shown as 19:30). What a visitor reads is right in both, so the
+ * hour comes from there and the attribute gives only the day.
+ */
+function sderotTime(stamp: string, hour: number, minute: number): string {
+  const [y, m, d] = (Number(stamp.slice(11, 13)) === hour ? stamp.slice(0, 10) : ymdInIsrael(new Date(stamp))).split("-").map(Number);
+  return zonedIso(y, m, d, hour, minute);
+}
 
 export async function scrapeSderotCinematheque(days = HORIZON_DAYS): Promise<AdapterResult> {
   const venue = VENUE_BY_ID.get(SDEROT_VENUE)!;
-  const html = await getText("https://www.sderot-cin.org.il/movies");
+  const [html, sold] = await Promise.all([
+    getText("https://www.sderot-cin.org.il/movies"),
+    ticketEvents("sderot-cin").catch((): TicketEvent[] => []), // the listing stands without it
+  ]);
+  const soldById = new Map(sold.map((e) => [String(e.id), e]));
   const films = new Map<string, RawFilm>();
   const screenings: RawScreening[] = [];
   const now = Date.now();
   const horizon = now + days * 864e5;
 
-  // one screening per .views-row, and the <time> value is genuinely UTC (16:30Z renders as 19:30)
+  // one screening per .views-row
   for (const row of html.split(/<div class="views-row">/).slice(1)) {
     const time = SDEROT_TIME.exec(row);
     const titleM = SDEROT_TITLE.exec(row);
     if (!time || !titleM) continue;
-    const t = Date.parse(time[1]);
+    const tickets = decode(SDEROT_TICKETS.exec(row)?.[1] ?? "");
+    const event = soldById.get(/[?&]id=(\d+)/.exec(tickets)?.[1] ?? "");
+    const startsAt = event?.startsAt ?? sderotTime(time[1], +time[2], +time[3]);
+    const t = Date.parse(startsAt);
     if (!Number.isFinite(t) || t < now - 3600_000 || t > horizon) continue;
     const full = decode(titleM[1]).replace(/\s+/g, " ").trim();
     let title = full.split("|")[0].trim() || full; // "עברית | English" -> Hebrew
@@ -543,9 +574,10 @@ export async function scrapeSderotCinematheque(days = HORIZON_DAYS): Promise<Ada
       sourceId: `sderot-${shortHash(`${title}${time[1]}`)}`,
       sourceFilmId: filmId,
       venueId: SDEROT_VENUE,
-      startsAt: new Date(t).toISOString(),
+      startsAt,
       attrs: [],
-      bookingUrl: decode(SDEROT_TICKETS.exec(row)?.[1] ?? "https://www.sderot-cin.org.il/movies"),
+      bookingUrl: tickets || "https://www.sderot-cin.org.il/movies",
+      soldOut: event?.soldOut || undefined,
     });
   }
   return { chain: "cinematheque", venues: [venue], films: [...films.values()], screenings };
