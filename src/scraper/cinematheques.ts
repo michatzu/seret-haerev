@@ -5,6 +5,7 @@ import { localIsoToIso, ymdPlusDays, zonedToIso as zonedIso } from "@/lib/tz";
 import { getFragment, getText, pool } from "./http";
 import { shortHash } from "@/lib/text";
 import { looksLikeEvent } from "./modulus";
+import { herzliyaPage, jerusalemPage, readPages, telAvivPage, type PageFacts } from "./pages";
 
 /**
  * How far ahead to keep what a cinematheque publishes.
@@ -14,6 +15,17 @@ import { looksLikeEvent } from "./modulus";
  * leaves holes in it; a third of a year keeps all of that and still stops a listing that runs away.
  */
 const HORIZON_DAYS = 120;
+
+/** What an evening adds to the film: "מטריקס + הרצאה מפי שי בידרמן", "פורסט גאמפ + הקדמה". */
+const EXTRAS = /\s*\+\s*(?:הרצאה|הקדמה|מבוא|שיחה|שיח|מפגש|פאנל|דיון|מוזיקה live).*$/i;
+const TALK = /הרצאה/;
+
+/** The film's own page, laid over what the calendar says. TMDB's word still comes first where it has one. */
+const fromPage = (p: PageFacts | null | undefined): Partial<RawFilm> => p ? {
+  originalTitle: p.original, nameHint: p.hint, year: p.year, country: p.country, runtime: p.runtime, director: p.director,
+  cast: p.cast?.length ? p.cast : undefined, language: p.language, synopsis: p.synopsis, stillUrl: p.still,
+  isIsraeli: p.country === "ישראל" || undefined,
+} : {};
 
 /* ---------------- Jerusalem (Drupal calendar view, one request per day) ---------------- */
 const JLM_VENUE = "cinematheque-jlm";
@@ -50,14 +62,16 @@ function jlmTitle(link: string): string {
     .replace(/\s+/g, " ")
     .trim();
 }
-/** Course sessions, concert-lectures and the family-day fair share the calendar with the films. */
-const JLM_EVENT = /^(קורס|קונצ'רטו|קונצרטו)\s*:|יריד|דיסקו/;
+/** A course or a concert-lecture is built around a film shown whole, which its page names. */
+const JLM_SESSION = /^(קורס|קונצ'רטו|קונצרטו)\s*:\s*/;
+/** The family-day fair, and club evenings that will not say what they are showing. */
+const JLM_EVENT = /יריד|דיסקו|^מועדון טרום בכורה\s*:/;
+const jlmEvent = (node: string) => `https://jer-cin.org.il/he/event/${node}`;
 
 export async function scrapeJerusalemCinematheque(days = JLM_DAYS): Promise<AdapterResult> {
   const venue = VENUE_BY_ID.get(JLM_VENUE)!;
   const films = new Map<string, RawFilm>();
-  const titleToFilm = new Map<string, string>(); // the same film screens on several nodes
-  const screenings: RawScreening[] = [];
+  const rows: { node: string; label: string; startsAt: string; order?: { id: string; url: string } }[] = [];
   const dates = Array.from({ length: days }, (_, i) => ymdPlusDays(i));
   const results = await pool(dates, 3, async (date) => {
     const html = await jlmDay(date);
@@ -70,24 +84,38 @@ export async function scrapeJerusalemCinematheque(days = JLM_DAYS): Promise<Adap
       const link = /<a href="\/he\/event\/\d+">([^<]*)<\/a>/.exec(row)?.[1];
       const title = jlmTitle(decode(link ?? button?.[3] ?? ""));
       if (!title) continue;
-      // the node id is the film's own page, which is where its poster lives
-      const key = title.toLowerCase();
-      const id = titleToFilm.get(key) ?? `jlm-node-${nodeId}`;
-      if (!titleToFilm.has(key)) titleToFilm.set(key, id);
-      if (!films.has(id)) films.set(id, { chain: "cinematheque", sourceId: id, title, isEvent: JLM_EVENT.test(title) || looksLikeEvent(title) });
-      screenings.push({
-        chain: "cinematheque",
-        sourceId: button ? `jlm-${button[2]}` : `jlm-node-${nodeId}-${iso.slice(0, 16)}`,
-        sourceFilmId: id,
-        venueId: JLM_VENUE,
-        startsAt: iso,
-        attrs: [],
-        bookingUrl: button ? decode(button[1]) : `https://jer-cin.org.il/he/event/${nodeId}`,
-      });
+      rows.push({ node: nodeId, label: title, startsAt: iso, order: button ? { id: button[2], url: decode(button[1]) } : undefined });
     }
   });
   const failed = results.filter((r) => r.status === "rejected").length;
   if (failed && failed === results.length) throw new Error(`all ${failed} Jerusalem requests failed`);
+
+  rows.sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  const pages = await readPages(rows.map((r) => jlmEvent(r.node)), jerusalemPage);
+  const titleToFilm = new Map<string, string>(); // the same film screens on several nodes
+  const screenings: RawScreening[] = rows.map((r) => {
+    const page = pages.get(jlmEvent(r.node));
+    const session = JLM_SESSION.test(r.label);
+    // a dubbed print says so in the calendar only
+    const title = page?.title && !/מדובב|דיבוב/.test(r.label) ? page.title : r.label.replace(JLM_SESSION, "").replace(EXTRAS, "");
+    // the node id is the film's own page, which is where its poster lives
+    const key = title.toLowerCase();
+    const id = titleToFilm.get(key) ?? `jlm-node-${r.node}`;
+    if (!titleToFilm.has(key)) titleToFilm.set(key, id);
+    if (!films.has(id)) {
+      const isEvent = !page?.title && (session || page?.broadcast || JLM_EVENT.test(r.label) || looksLikeEvent(title));
+      films.set(id, { chain: "cinematheque", sourceId: id, title, ...fromPage(page), isEvent });
+    }
+    return {
+      chain: "cinematheque",
+      sourceId: r.order ? `jlm-${r.order.id}` : `jlm-node-${r.node}-${r.startsAt.slice(0, 16)}`,
+      sourceFilmId: id,
+      venueId: JLM_VENUE,
+      startsAt: r.startsAt,
+      attrs: session || TALK.test(r.label) ? ["talk"] : [],
+      bookingUrl: r.order?.url ?? jlmEvent(r.node),
+    };
+  });
   return { chain: "cinematheque", venues: [venue], films: [...films.values()], screenings };
 }
 
@@ -195,6 +223,15 @@ function taTitles(labels: string[]): Map<string, string> {
   return out;
 }
 
+/** A film the calendar gives no country for: a dubbed one, one with only its English name beside it, a shorts programme. */
+const TA_UNMARKED_FILM = /מדובב|^הקרנת|שעת סיפור\s*\+\s*הקרנה|\|\s*[A-Za-z][A-Za-z\s'’:!?.-]+$/;
+/** Evenings with a name of their own, and then the film's. */
+const TA_SERIES = /^(?:איך לקרוא קולנוע|מועדון הסרט[^+|]*|אפטר בסינמטק|בכורה של ביכורים|המלבישה)\s*[+|:]\s*/;
+/** "סטאלקר – מדובב", "החותם השביעי – 70 שנה", "לשחרר את ווילי 10+": the film without what is said about it. */
+const taFilmName = (title: string) =>
+  title.replace(TA_SERIES, "").replace(EXTRAS, "").replace(/\s+[–-]\s+(?:\d+ שנה|מועדון .*|נבחרי .*)$/, "").replace(/\s+\d+\+$/, "").trim() || title;
+const definedOnly = <T extends object>(o: T) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
+
 export async function scrapeTelAvivCinematheque(days = HORIZON_DAYS): Promise<AdapterResult> {
   const venue = VENUE_BY_ID.get(TA_VENUE)!;
   const last = ymdPlusDays(days);
@@ -202,29 +239,41 @@ export async function scrapeTelAvivCinematheque(days = HORIZON_DAYS): Promise<Ad
   const dates = [...new Set(options(await getFragment(`${TA_AJAX}?action=get_dates_all&lang=he`)).map((d) => d.date ?? ""))].filter((d) => d && d >= ymdPlusDays(0) && d <= last);
   if (!dates.length) throw new Error("no dates in the Tel Aviv cinematheque's calendar");
   // the calendar answers for a whole day at once: titles, times and order links
-  const rows: { date: string; label: string; page: string; time: string; order?: string }[] = [];
+  const rows: { date: string; label: string; made: string; page: string; time: string; order?: string }[] = [];
   const results = await pool(dates, 3, async (date) => {
     const html = (await getFragment(`${TA_AJAX}?action=get_cal_data1&ids=&date=${date}&lang=he`)).split("@")[0];
     for (const entry of html.split('<div class="calentry">').slice(1)) {
       const link = /<span class="s1"><a href=['"]([^'"]+)['"]>([^<]*)<\/a>/.exec(entry);
       const label = link ? decode(link[2]).replace(/\s+/g, " ").trim() : "";
       if (!link || !label) continue;
+      const made = decode(/<span class="s2">([^<]*)/.exec(entry)?.[1] ?? "").replace(/\s+/g, " ").trim();
       for (const li of entry.match(/<li>[\s\S]*?<\/li>/g) ?? []) {
         const hm = />\s*(\d{1,2}):(\d{2})\s*</.exec(li);
-        if (hm) rows.push({ date, label, page: decode(link[1]), time: `${hm[1]}:${hm[2]}`, order: /pres\.global\/order\/(\d+)/.exec(li)?.[1] });
+        if (hm) rows.push({ date, label, made, page: decode(link[1]), time: `${hm[1]}:${hm[2]}`, order: /pres\.global\/order\/(\d+)/.exec(li)?.[1] });
       }
     }
   });
   const failed = results.filter((r) => r.status === "rejected").length;
   if (failed && failed === results.length) throw new Error(`all ${failed} Tel Aviv calendar requests failed`);
 
+  rows.sort((a, b) => a.date.localeCompare(b.date));
+  const pages = await readPages(rows.map((r) => r.page), telAvivPage);
   const titles = taTitles([...new Set(rows.map((r) => r.label))]);
+  // "רוסיה 2013" stands beside every film and beside no lecture; without any, only the words are left
+  const marked = rows.some((r) => /\d{4}/.test(r.made));
   const films = new Map<string, RawFilm>();
   const screenings: RawScreening[] = [];
   for (const r of rows) {
-    const title = titles.get(r.label)!;
-    const filmId = "ta-" + shortHash(title.toLowerCase());
-    if (!films.has(filmId)) films.set(filmId, { chain: "cinematheque", sourceId: filmId, title, isEvent: /פאנל|הרצאה|מפגש|אירוע|פסטיבל|טקס/.test(r.label) && !/הקרנה/.test(r.label) });
+    const page = pages.get(r.page);
+    const year = Number(/^[^\d]*((?:18|19|20)\d{2})$/.exec(r.made)?.[1]) || undefined;
+    // a course's session is named after the lecture; the film it shows is on its page
+    const session = !r.made && !!page?.title;
+    const title = page?.title && !/מדובב/.test(r.label) ? page.title : taFilmName(titles.get(r.label)!);
+    const isEvent = marked
+      ? !r.made && !page && !TA_UNMARKED_FILM.test(r.label)
+      : /פאנל|הרצאה|מפגש|אירוע|פסטיבל|טקס/.test(r.label) && !/הקרנה/.test(r.label);
+    const filmId = `ta-${session ? "session-" : ""}${shortHash(title.toLowerCase())}`;
+    if (!films.has(filmId)) films.set(filmId, { chain: "cinematheque", sourceId: filmId, title, year, ...definedOnly(fromPage(page)), isEvent });
     const [y, mo, dd] = r.date.split("-").map(Number);
     const [hh, mm] = r.time.split(":").map(Number);
     screenings.push({
@@ -233,7 +282,7 @@ export async function scrapeTelAvivCinematheque(days = HORIZON_DAYS): Promise<Ad
       sourceFilmId: filmId,
       venueId: TA_VENUE,
       startsAt: zonedIso(y, mo, dd, hh, mm),
-      attrs: [],
+      attrs: session || TALK.test(r.label) ? ["talk"] : [],
       bookingUrl: r.order ? `https://cintlv.pres.global/order/${r.order}` : r.page,
     });
   }
@@ -337,10 +386,35 @@ const stripHtml = (s: string) => decode(s.replace(/<[^>]*>/g, " ")).replace(/\s+
 /* ---------------- Herzliya (WordPress REST for the screenings, the home page for their dates) ---------------- */
 const HERZ_VENUE = "cinematheque-herzliya";
 const HERZ_API = "https://www.hcinema.org.il/wp-json/wp/v2/screenings";
+/** The films themselves, each with a page of its own; a screening carries its film's exact title. */
+const HERZ_FILMS = "https://www.hcinema.org.il/wp-json/wp/v2/movies?per_page=100&orderby=modified&_fields=title,link&page=";
 const HERZ_HOME = "https://www.hcinema.org.il/";
 const HERZ_MAX_PAGES = 5;
 /** "3.10 14:00 | כימים אחדים + הרצאה מפי ענת שרון בלייס" */
 const HERZ_TITLE = /^\s*(\d{1,2})\.(\d{1,2})\s+(\d{1,2}):(\d{2})\s*\|\s*(.+)$/;
+
+/** "פסטיבל אקי-נו לקולנוע יפני 2027: אירוע פתיחה – סינסין והעכבר" -> the film. */
+const HERZ_SERIES = /^(?:(?:פסטיבל [^:]+|דייט סילבסטר|טרום בכורה(?: ישראלית)?|בכורה)\s*:\s*(?:אירוע פתיחה\s*[–-]\s*)?|(?:על הדימויים|[^:]+ מציג)\s*:.*\s[–-]\s)/;
+/** An evening with a guest whose film is not named. */
+const HERZ_EVENT = /ערב זיכרון|אורחת?\s*:/;
+const herzFilmName = (label: string) =>
+  label.replace(/\s*\((?:ללא תשלום|שלישי זהב)[^)]*\)/g, "").replace(EXTRAS, "").replace(/\s+בהשתתפות הרכב.*$/, "").replace(HERZ_SERIES, "").trim() || label;
+
+/** Each film's page, by the title its screenings carry. */
+async function herzliyaPages(): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const batches = await Promise.allSettled([1, 2, 3].map(async (p) => JSON.parse(await getFragment(HERZ_FILMS + p)) as { title?: { rendered?: string }; link?: string }[]));
+  for (const b of batches) {
+    if (b.status !== "fulfilled") continue; // the schedule stands without them
+    for (const m of b.value) {
+      const t = decode(m.title?.rendered ?? "").replace(/\s+/g, " ").trim();
+      if (t && m.link && !out.has(t)) out.set(t, m.link);
+    }
+  }
+  // the same film on an ordinary night, for an occasion that has no page of its own
+  for (const [t, link] of [...out]) if (!out.has(herzFilmName(t))) out.set(herzFilmName(t), link);
+  return out;
+}
 
 /**
  * The date in a screening's title is typed by hand and can be wrong ("6.10 21:30" for a screening
@@ -364,6 +438,7 @@ async function herzliyaDates(): Promise<Map<string, [number, number, number, num
 export async function scrapeHerzliyaCinematheque(days = HORIZON_DAYS): Promise<AdapterResult> {
   const venue = VENUE_BY_ID.get(HERZ_VENUE)!;
   const datesById = herzliyaDates();
+  const pageByTitle = herzliyaPages();
   const posts: { id: number; title?: { rendered?: string }; link?: string }[] = [];
   for (let page = 1; page <= HERZ_MAX_PAGES; page++) {
     let batch: typeof posts;
@@ -377,8 +452,9 @@ export async function scrapeHerzliyaCinematheque(days = HORIZON_DAYS): Promise<A
     if (batch.length < 100) break;
   }
   const listed = await datesById;
+  const linkOf = await pageByTitle;
   const films = new Map<string, RawFilm>();
-  const screenings: RawScreening[] = [];
+  const rows: { id: number; raw: string; startsAt: string; link?: string }[] = [];
   const now = new Date();
   const horizon = now.getTime() + days * 864e5;
 
@@ -398,12 +474,21 @@ export async function scrapeHerzliyaCinematheque(days = HORIZON_DAYS): Promise<A
     const t = new Date(startsAt).getTime();
     if (!Number.isFinite(t) || t < now.getTime() - 3600_000 || t > horizon) continue;
     const raw = (m ? m[5] : full).trim();
-    const title = raw.replace(/\s*\+\s*(הרצאה|מפגש|פאנל|שיח).*$/, "").replace(/^(טרום בכורה|בכורה)\s*:\s*/, "").trim();
-    if (!title) continue;
-    const filmId = `herz-${shortHash(title.toLowerCase())}`;
-    if (!films.has(filmId)) films.set(filmId, { chain: "cinematheque", sourceId: filmId, title, isEvent: /ערב זיכרון/.test(raw) || looksLikeEvent(raw) });
-    screenings.push({ chain: "cinematheque", sourceId: `herz-${post.id}`, sourceFilmId: filmId, venueId: HERZ_VENUE, startsAt, attrs: [], bookingUrl: post.link || "https://www.hcinema.org.il" });
+    if (raw) rows.push({ id: post.id, raw, startsAt, link: post.link });
   }
+  rows.sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  const pageOf = (raw: string) => linkOf.get(raw) ?? linkOf.get(herzFilmName(raw)) ?? "";
+  const pages = await readPages(rows.map((r) => pageOf(r.raw)).filter(Boolean), herzliyaPage);
+  const screenings = rows.map((r): RawScreening => {
+    const page = pages.get(pageOf(r.raw));
+    const title = herzFilmName(r.raw);
+    const filmId = `herz-${shortHash(title.toLowerCase())}`;
+    if (!films.has(filmId)) films.set(filmId, { chain: "cinematheque", sourceId: filmId, title, ...fromPage(page), isEvent: HERZ_EVENT.test(r.raw) || (!page?.year && looksLikeEvent(title)) });
+    return {
+      chain: "cinematheque", sourceId: `herz-${r.id}`, sourceFilmId: filmId, venueId: HERZ_VENUE, startsAt: r.startsAt,
+      attrs: TALK.test(r.raw) ? ["talk"] : [], bookingUrl: r.link || "https://www.hcinema.org.il",
+    };
+  });
   return { chain: "cinematheque", venues: [venue], films: [...films.values()], screenings };
 }
 

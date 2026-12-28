@@ -35,7 +35,9 @@ export type Attr =
   | "outdoor"
   | "dubbed"
   | "subbed"
-  | "live";
+  | "live"
+  /** the film comes with a lecture, before or after it */
+  | "talk";
 
 export interface FilmSource {
   chain: Chain;
@@ -47,6 +49,8 @@ export interface Film {
   id: string;
   title: string;
   originalTitle?: string;
+  /** see RawFilm.nameHint */
+  nameHint?: string;
   year?: number;
   country?: string;
   runtime?: number;
@@ -156,7 +160,12 @@ export interface RawFilm {
   genres?: string[];
   ageRating?: string;
   synopsis?: string;
+  /** A rough form of the original name, to look the film up by and never to show */
+  nameHint?: string;
+  country?: string;
   posterUrl?: string;
+  /** A frame from the film, shown only when nobody has a poster of it */
+  stillUrl?: string;
   trailerUrl?: string;
   director?: string;
   cast?: string[];

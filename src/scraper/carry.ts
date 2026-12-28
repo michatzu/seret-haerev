@@ -16,6 +16,7 @@
  * venue in `carried`. Counting from the previous snapshot instead let every hourly run restart the
  * clock, and a chain whose feed had moved was carried for weeks, shrinking to a few leftovers.
  */
+import { normalizeTitle } from "@/lib/text";
 import type { Film, Screening, Snapshot, Venue } from "@/lib/types";
 
 const MAX_AGE_HOURS = 24;
@@ -54,6 +55,17 @@ export function carryForward(fresh: Snapshot, previous: Snapshot | null, unread:
   const haveFilm = new Map(fresh.films.map((f) => [f.id, f]));
   const haveVenue = new Set(fresh.venues.map((v) => v.id));
   const neededFilms = new Set(keep.map((s) => s.filmId));
+  // An id is made from the name, and a name can pass to another film between two runs: "הבריחה הגדולה"
+  // was the new Jumanji until a cinematheque said its own is The Great Escaper of 2023. The film
+  // that is carried keeps to itself then, and TMDB joins it to its other cinemas further on.
+  const renamed = new Map<string, string>();
+  for (const f of previous.films) {
+    const now = haveFilm.get(f.id);
+    if (!neededFilms.has(f.id) || !now || !f.year || !now.year || Math.abs(f.year - now.year) <= 1) continue;
+    renamed.set(f.id, `${f.id}c`);
+    const title = f.sources.find((s) => normalizeTitle(s.title) !== normalizeTitle(now.title))?.title ?? f.title;
+    if (!haveFilm.has(`${f.id}c`)) fresh.films.push({ ...f, id: `${f.id}c`, title });
+  }
   const addedVenues = new Set<string>();
 
   for (const v of missing) {
@@ -64,7 +76,7 @@ export function carryForward(fresh: Snapshot, previous: Snapshot | null, unread:
   for (const f of previous.films) {
     if (neededFilms.has(f.id) && !haveFilm.has(f.id)) fresh.films.push(f);
   }
-  fresh.screenings.push(...keep);
+  fresh.screenings.push(...keep.map((s) => (renamed.has(s.filmId) ? { ...s, filmId: renamed.get(s.filmId)! } : s)));
   fresh.screenings.sort((a, b) => a.startsAt.localeCompare(b.startsAt));
   const carried = { ...fresh.carried };
   const venueSource = { ...fresh.venueSource };

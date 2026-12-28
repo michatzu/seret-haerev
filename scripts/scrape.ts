@@ -11,6 +11,7 @@ import {
 import { scrapeSecretTelAviv, scrapeTlvCity } from "@/scraper/popup";
 import { scrapeHaifaFestival, scrapeJerusalemTheatre } from "@/scraper/festivals";
 import { saveGeocodeCache } from "@/scraper/geocode";
+import { savePageCache } from "@/scraper/pages";
 import { scrapeSmarticket } from "@/scraper/smarticket";
 import { scrapeBeitGabriel } from "@/scraper/betgabriel";
 import { scrapeJaffaCinema } from "@/scraper/jaffacinema";
@@ -77,6 +78,7 @@ async function main() {
   );
   // the pop-up sources look up addresses they do not know; the answers are written once, here
   await saveGeocodeCache();
+  await savePageCache();
   const reports = outcomes.map((o) => o.report);
 
   // In the order of `tasks`, so that of two sources listing one night, the earlier keeps it.

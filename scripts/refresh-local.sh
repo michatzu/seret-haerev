@@ -94,8 +94,9 @@ if ! git fetch -q origin +data:data; then
   echo "--- could not fetch the published data; not publishing" >&2
   exit 1
 fi
-for f in snapshot enrich-cache poster-cache geocode-cache summary-cache; do
-  git show "data:$f.json" > "data/$f.json" 2>/dev/null || true
+for f in snapshot enrich-cache poster-cache geocode-cache summary-cache page-cache; do
+  # a file the branch does not have yet is left as it is here, not emptied
+  if git cat-file -e "data:$f.json" 2>/dev/null; then git show "data:$f.json" > "data/$f.json"; fi
 done
 
 npm run --silent scrape
@@ -107,7 +108,7 @@ HOME_ONLY_READ=$(node -e '
 
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
-cp data/snapshot.json data/enrich-cache.json data/poster-cache.json data/geocode-cache.json data/summary-cache.json "$STAGE/" 2>/dev/null || cp data/snapshot.json "$STAGE/"
+cp data/snapshot.json data/enrich-cache.json data/poster-cache.json data/geocode-cache.json data/summary-cache.json data/page-cache.json "$STAGE/" 2>/dev/null || cp data/snapshot.json "$STAGE/"
 # this branch holds data, not an app: tell Vercel not to try to build it
 cp vercel.json "$STAGE/"
 (

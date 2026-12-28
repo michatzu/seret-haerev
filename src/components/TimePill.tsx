@@ -32,5 +32,6 @@ export function screeningTag(s: Screening): string | undefined {
   if (s.dubbedLang === "en") return "מדובב לאנגלית";
   if (s.attrs.includes("dubbed")) return "מדובב";
   if (s.attrs.includes("3d")) return "3D";
+  if (s.attrs.includes("talk")) return "עם הרצאה";
   return undefined;
 }

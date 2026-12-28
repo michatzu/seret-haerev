@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Hero } from "@/components/film/Hero";
 import { VenueCard } from "@/components/film/VenueCard";
+import { TimePill, screeningTag } from "@/components/TimePill";
 import { FilterSentence } from "@/components/FilterSentence";
 import { LazyGroup } from "@/components/LazyGroup";
 import { FilmActions } from "@/components/FilmActions";
@@ -12,7 +13,7 @@ import { distanceKm, formatDistance } from "@/lib/geo";
 import { venueOptions } from "@/lib/options";
 import { RADIUS_KM, datesFor, isMultiDay, parseQuery, passes, queryToSearch } from "@/lib/query";
 import { ymdInIsrael } from "@/lib/tz";
-import { dayOrDate, formatTime } from "@/lib/format";
+import { dayOrDate } from "@/lib/format";
 import type { Screening } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -87,9 +88,9 @@ export default async function FilmPage(props: PageProps<"/film/[id]">) {
         )}
 
         <div className="flex flex-col gap-2.5">
-          {open.map((v) => (multiDay ? <WeekVenue key={v.venue.id} v={v} /> : <VenueCard key={v.venue.id} venue={v.venue} distanceKm={v.distanceKm} screenings={v.screenings} film={film.title} />))}
+          {open.map((v) => (multiDay ? <WeekVenue key={v.venue.id} v={v} film={film.title} /> : <VenueCard key={v.venue.id} venue={v.venue} distanceKm={v.distanceKm} screenings={v.screenings} film={film.title} />))}
           <LazyGroup label={near.length > OPEN_VENUES ? "עוד בתי קולנוע" : "מוקרן רחוק יותר"} count={rest.length} param="far" open={q.far}>
-            {q.far && rest.map((v) => (multiDay ? <WeekVenue key={v.venue.id} v={v} /> : <VenueCard key={v.venue.id} venue={v.venue} distanceKm={v.distanceKm} screenings={v.screenings} film={film.title} />))}
+            {q.far && rest.map((v) => (multiDay ? <WeekVenue key={v.venue.id} v={v} film={film.title} /> : <VenueCard key={v.venue.id} venue={v.venue} distanceKm={v.distanceKm} screenings={v.screenings} film={film.title} />))}
           </LazyGroup>
         </div>
       </main>
@@ -98,7 +99,7 @@ export default async function FilmPage(props: PageProps<"/film/[id]">) {
 }
 
 /** Week view: one row per day inside the venue card. */
-function WeekVenue({ v }: { v: { venue: { id: string; name: string }; distanceKm: number; screenings: Screening[] } }) {
+function WeekVenue({ v, film }: { film: string; v: { venue: { id: string; name: string }; distanceKm: number; screenings: Screening[] } }) {
   const byDay = new Map<string, Screening[]>();
   for (const s of v.screenings) {
     const k = ymdInIsrael(new Date(s.startsAt));
@@ -116,7 +117,7 @@ function WeekVenue({ v }: { v: { venue: { id: string; name: string }; distanceKm
             <span className="w-[52px] shrink-0 text-[12px] font-medium text-muted">{dayOrDate(ss[0].startsAt)}</span>
             <div className="flex flex-wrap gap-2">
               {ss.slice(0, 4).map((s) => (
-                <a key={s.id} href={s.bookingUrl} target="_blank" rel="noopener noreferrer" data-booking data-venue={v.venue.name} data-hall="רגיל" className="tabular inline-flex h-[38px] items-center rounded-md bg-pill-bg px-3 text-[15px] font-semibold text-pill-ink">{formatTime(s.startsAt)}</a>
+                <TimePill key={s.id} s={s} big film={film} venue={v.venue.name} tag={screeningTag(s)} />
               ))}
               {ss.length > 4 && <span className="inline-flex h-[38px] items-center rounded-md bg-plus-bg px-2.5 text-[14px] font-medium text-plus-ink">+{ss.length - 4}</span>}
             </div>

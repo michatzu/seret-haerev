@@ -161,14 +161,16 @@ export function buildSnapshot(results: AdapterResult[], reports: SourceReport[])
       id,
       title,
       originalTitle: pick("originalTitle"),
+      nameHint: pick("nameHint"),
       year: pick("year"),
       runtime: pick("runtime"),
       genres,
       genreKeys,
       ageRating: pick("ageRating"),
       synopsis: pick("synopsis"),
+      country: pick("country"),
       posterUrl: pick("posterUrl"),
-      posterUrls: [...new Set(arr.map((f) => f.posterUrl).filter((u): u is string => !!u))],
+      posterUrls: [...new Set([...arr.map((f) => f.posterUrl), ...arr.map((f) => f.stillUrl)].filter((u): u is string => !!u))],
       trailerUrl: pick("trailerUrl"),
       director: pick("director"),
       cast: pick("cast"),
@@ -299,6 +301,11 @@ export function mergeLabelledScreenings(snapshot: Snapshot): number {
     const k = normalizeTitle(f.title);
     // an ambiguous name is no basis for merging anything into it
     if (k.length >= 3) byTitle.set(k, byTitle.has(k) ? byTitle.get(k)! : f);
+  }
+  // "סוס פרא 9" is "סוס פרא תשע" at the cinema that holds the parents' screening
+  for (const f of snapshot.films) for (const s of f.sources) {
+    const k = normalizeTitle(s.title);
+    if (k.length >= 3 && !byTitle.has(k)) byTitle.set(k, f);
   }
 
   const remap = new Map<string, string>();

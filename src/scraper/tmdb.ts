@@ -7,6 +7,7 @@ import path from "node:path";
 import type { Film } from "@/lib/types";
 import { getJson, pool } from "./http";
 import { loadImdbRatings } from "./imdb";
+import { samePeople } from "./names";
 import { lev1 } from "./normalize";
 import { canonicalGenres, genreLabel } from "@/lib/genres";
 
@@ -20,12 +21,14 @@ interface CacheEntry { v?: number; at: string; /** the names a film was not foun
  * is restored from the data branch on every run — so without this a fixed rule would keep handing
  * back the answer it was written to correct.
  */
-const MATCH_VERSION = 6;
+const MATCH_VERSION = 7;
 type Cache = Record<string, CacheEntry>;
 
 export interface Enrichment {
   tmdbId: number;
   imdbId?: string;
+  /** what TMDB calls it in Hebrew, in English and at home */
+  names?: string[];
   originalTitle?: string;
   year?: number;
   country?: string;
@@ -80,15 +83,17 @@ export async function enrichFilms(films: Film[]): Promise<{ matched: number; rat
     let entry = cache[ck];
     // A film not found by its Hebrew name alone is worth asking about again the moment another
     // cinema lists it with its original name, or with a year.
-    const asked = [film.originalTitle ?? "", film.year ?? "", ...new Set([film.title, ...film.sources.map((s) => s.title)])].sort().join("|");
-    if (!entry || entry.v !== MATCH_VERSION || !fresh(entry.at, 14) || (entry.tmdbId === null && (!fresh(entry.at, 2) || entry.asked !== asked))) {
+    const asked = [film.originalTitle ?? "", film.nameHint ?? "", film.year ?? "", ...new Set([film.title, ...film.sources.map((s) => s.title)])].sort().join("|");
+    if (!entry || entry.v !== MATCH_VERSION || !fresh(entry.at, 14) || (entry.tmdbId === null && (!fresh(entry.at, 2) || entry.asked !== asked)) || (entry.data && !isTheFilm(film, entry.data))) {
       // Read each candidate's details before accepting it, and never twice for the same film.
       const seen = new Map<number, Enrichment | undefined>();
       const detailsOf = async (id: number) => {
         if (!seen.has(id)) seen.set(id, await fetchDetails(key, id).catch(() => undefined));
         return seen.get(id);
       };
-      const tmdbId = await findTmdbId(key, film, async (id) => runtimeAgrees(film.runtime, (await detailsOf(id))?.runtime));
+      const tmdbId = await findTmdbId(key, film, async (id) => isTheFilm(film, await detailsOf(id)), async (id) => sameCredits(film, await detailsOf(id)))
+        // found once through a name some cinema gave, and not since: the length still tells
+        ?? (entry?.data && lengthsApart(film, entry.data) <= 2 && isTheFilm(film, entry.data) ? entry.data.tmdbId : undefined);
       // The rating belongs to the film it was read for. Re-matched to a different one, it has to be
       // read again: kept, Matmon's 1990 Troll 2 went on showing the 2025 Norwegian film's 5.3.
       const was = entry?.tmdbId === (tmdbId ?? null) ? entry : undefined;
@@ -166,7 +171,7 @@ export async function enrichFilms(films: Film[]): Promise<{ matched: number; rat
 
 interface SearchHit { id: number; title: string; original_title: string; release_date?: string; popularity: number; vote_count: number; genre_ids?: number[] }
 
-async function findTmdbId(key: string, film: Film, accept: (id: number) => Promise<boolean>): Promise<number | undefined> {
+async function findTmdbId(key: string, film: Film, accept: (id: number) => Promise<boolean>, certain: (id: number) => Promise<boolean>): Promise<number | undefined> {
   const queries: { q: string; lang: string }[] = [];
   // TMDB answers in the language it is asked in, and a title can only be checked against a name in
   // its own script: asked in Hebrew, Gondry's "The Science of Sleep" comes back as "\u05de\u05d3\u05e2\u05d9 \u05d4\u05d7\u05dc\u05d5\u05dd" and
@@ -176,6 +181,7 @@ async function findTmdbId(key: string, film: Film, accept: (id: number) => Promi
     if (q && !queries.some((x) => x.q === q)) queries.push({ q, lang });
   };
   if (film.originalTitle) ask(film.originalTitle, "en-US");
+  if (film.nameHint) ask(film.nameHint, "en-US");
   ask(film.title);
   // One cinema's "\u05e4\u05d5\u05dc\u05d7\u05df" is another's "\u05e4\u05d5\u05dc\u05d7\u05df \u05d4\u05d3\u05de\u05d9\u05dd". The longer name is the one TMDB knows, and
   // a title we only hold in its short form is exactly the one that matches the wrong film.
@@ -186,6 +192,7 @@ async function findTmdbId(key: string, film: Film, accept: (id: number) => Promi
   if (film.title.includes(":") && stem.split(/\s+/).length >= 2) ask(stem);
   const now = new Date().getFullYear();
   const repertory = !film.year && isRepertory(film) ? { era: eraHint(film.synopsis) } : undefined;
+  const nameOnly = !film.originalTitle && !film.year && !film.director && film.sources.every((s) => s.id.startsWith("ta-session-"));
   for (const { q, lang } of queries) {
     const url = `${TMDB}/search/movie?api_key=${key}&language=${lang}&region=IL&include_adult=false&query=${encodeURIComponent(q)}${film.year ? `&primary_release_year=${film.year}` : ""}`;
     let res = await getJson<{ results: SearchHit[] }>(url);
@@ -198,8 +205,13 @@ async function findTmdbId(key: string, film: Film, accept: (id: number) => Promi
     hits.sort((a, b) => rank(b) - rank(a));
     // TMDB matches loosely on alternative titles, which once turned "\u05d4\u05de\u05e9\u05d7\u05e7" into Avengers:
     // Endgame ("\u05e1\u05d5\u05e3 \u05d4\u05de\u05e9\u05d7\u05e7"). Require the winner to actually resemble what we asked for.
-    const agrees = hits.find((h) => titlesAgree(q, h.title) || titlesAgree(q, h.original_title));
-    if (agrees && await accept(agrees.id)) return agrees.id;
+    const agree = hits.filter((h) => titlesAgree(q, h.title) || titlesAgree(q, h.original_title));
+    // A course names its film in Hebrew and says no more: only a name nobody else has will do.
+    if (nameOnly && agree.filter((h) => sameTitle(q, h.title) || sameTitle(q, h.original_title)).length !== 1) continue;
+    // with a year or a director to check them by, the namesakes further down are worth a look too
+    for (const h of agree.slice(0, film.year || film.director ? 5 : 1)) if (await accept(h.id)) return h.id;
+    // "The Secret World of Arrietty" is plain "Arrietty" there: the director and the year say enough.
+    if (film.director && film.year) for (const h of hits.slice(0, 3)) if (await certain(h.id)) return h.id;
     // "Band á Part" for "Bande à part": a letter off, but the only film of that very year to answer.
     if (film.year && hits.length === 1 && Number(hits[0].release_date?.slice(0, 4)) === film.year
       && (nearlySame(q, hits[0].title) || nearlySame(q, hits[0].original_title)) && await accept(hits[0].id)) return hits[0].id;
@@ -231,6 +243,33 @@ function runtimeAgrees(cinema: number | undefined, tmdb: number | undefined): bo
   if (!cinema || !tmdb) return true; // no claim to contradict
   return Math.abs(cinema - tmdb) <= RUNTIME_SLACK_MIN;
 }
+/**
+ * What the cinema says about its film against what TMDB says about this one. A name is shared by
+ * many films ("בושה" is Bergman's and McQueen's), so where the cinema gives a year or a director a
+ * candidate has to answer to them: "צעקה" of 1996 went up with the poster of Scream 7.
+ */
+function isTheFilm(film: Film, d: Enrichment | undefined): boolean {
+  const people = samePeople(film.director, d?.director);
+  const apart = film.year && d?.year ? Math.abs(film.year - d.year) : undefined;
+  const named = [film.originalTitle, film.nameHint, film.title].some((t) => !!t && (d?.names ?? []).some((x) => sameTitle(t, x) && numbersIn(t) === numbersIn(x)));
+  // Blind Chance was shot in 1981 and released in 1987, but its director made it only once; the
+  // second Secret Life of Pets, three years after the first, has the same director and another name
+  if (people && named) return true;
+  if (!runtimeAgrees(film.runtime, d?.runtime) || (apart !== undefined && apart > 2)) return false;
+  if (people) return true;
+  // "The Woman in White" is not "The Woman in the White Car", and eighteen minutes shorter
+  const minutes = lengthsApart(film, d);
+  if (people === undefined) return named || minutes === Infinity || minutes <= 12;
+  // Two different names. Transliteration can do that to one person, and a listing can credit the
+  // producer; then everything else has to be the same to the letter.
+  return named && (apart === undefined ? minutes <= 1 : apart <= 1 && minutes <= 5);
+}
+const lengthsApart = (film: Film, d: Enrichment | undefined) => (film.runtime && d?.runtime ? Math.abs(film.runtime - d.runtime) : Infinity);
+/** The same director, year and length: one film, whatever either side calls it. */
+const sameCredits = (film: Film, d: Enrichment | undefined) =>
+  !!film.year && !!d?.year && Math.abs(film.year - d.year) <= 1 && lengthsApart(film, d) <= 10 && samePeople(film.director, d.director) === true;
+const numbersIn = (t: string) => (t.match(/\d+/g) ?? []).join(" ");
+
 /** Loose title comparison: same words, ignoring order, punctuation and a leading Hebrew "\u05d4". */
 function titleTokens(t: string): Set<string> {
   return new Set(
@@ -286,7 +325,7 @@ function score(h: SearchHit, year: number | undefined, now: number): number {
  * "the recent one" is no rule there: the recency bonus handed the cult night Netflix's 2025
  * Norwegian Troll 2. A film any chain also lists is a current release, and is ranked as one.
  */
-const REPERTORY_SOURCE = /^stlv-/;
+const REPERTORY_SOURCE = /^(?:stlv|ta-session)-/;
 const isRepertory = (film: Film) => film.sources.length > 0 && film.sources.every((s) => REPERTORY_SOURCE.test(s.id));
 
 /**
@@ -351,6 +390,7 @@ async function fetchDetails(key: string, id: number): Promise<Enrichment> {
   return {
     tmdbId: he.id,
     imdbId: he.external_ids?.imdb_id ?? undefined,
+    names: [...new Set([he.title, en?.title, he.original_title].filter((t): t is string => !!t))],
     originalTitle: he.original_title,
     year: he.release_date ? Number(he.release_date.slice(0, 4)) : undefined,
     country: country ? COUNTRY_HE[country] ?? country : undefined,

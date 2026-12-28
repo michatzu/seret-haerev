@@ -148,7 +148,7 @@ export interface SearchHit { field: "title" | "director" | "cast"; value: string
 const ATTR_WORDS: Partial<Record<Attr, string>> = {
   imax: "IMAX", vip: "VIP", "4dx": "4DX", screenx: "ScreenX", "3d": "3D",
   outdoor: "חוץ תחת כיפת השמיים אוויר פתוח", "35mm": "35 מ״מ",
-  dubbed: "מדובב דיבוב", subbed: "כתוביות מתורגם",
+  dubbed: "מדובב דיבוב", subbed: "כתוביות מתורגם", talk: "הרצאה",
 };
 const KIND_WORDS: Record<Venue["kind"], string> = {
   multiplex: "רשת מולטיפלקס",
