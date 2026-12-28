@@ -15,7 +15,7 @@ const short = (ymd: string) => ymd.split("-").slice(1).reverse().map(Number).joi
 const when = (iso: string) => `${short(ymdInIsrael(new Date(iso)))} בשעה ${formatTime(iso)}`;
 /** Never rounded up to a whole: 99.96% is not a hundred. */
 const percent = (x: number) => `${x >= 1 ? 100 : Math.min(99.9, Math.round(x * 1000) / 10)}%`;
-const span = (h: number) => (h < 48 ? `${Math.max(1, Math.round(h))} שעות` : `${Math.floor(h / 24)} ימים`);
+const span = (h: number) => (h < 1.5 ? "שעה" : h < 48 ? `${Math.round(h)} שעות` : `${Math.floor(h / 24)} ימים`);
 
 export default async function StatusPage() {
   const [data, stored] = await Promise.all([getData(), readBeside<History>("history.json")]);

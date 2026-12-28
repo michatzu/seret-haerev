@@ -159,6 +159,18 @@ group("between the reading and the list", () => {
   });
 });
 
+test("a small hall that is gone is written down as gone, and a festival's is not followed", () => {
+  const film: Film = { id: "f", title: "f", genres: [], genreKeys: [], isKids: false, isIsraeli: false, isEvent: false, sources: [] };
+  const day = (t: number, ids: string[]): Snapshot => ({
+    generatedAt: iso(t), films: [film], sources: [], venues: ids.map((id) => ({ ...VENUES[0], id })),
+    screenings: ids.map((venueId) => ({ id: venueId, filmId: "f", venueId, startsAt: iso(t + 20 * HOUR), attrs: [], bookingUrl: "" })),
+  });
+  let h = remember({ runs: [], audits: [] }, day(START, ["bg-beit-gabriel", "fest-haifa-35", "pop-bar"]), "mac", undefined, START);
+  h = remember(h, day(START + HOUR, []), "github", undefined, START + HOUR);
+  assert.deepEqual(h.runs.map((r) => r.venues["bg-beit-gabriel"]), [[1, 1], [0, 0]]);
+  assert.ok(!("fest-haifa-35" in h.runs[0].venues) && !("pop-bar" in h.runs[0].venues));
+});
+
 test("a cinema whose next week never comes is noticed", () => {
   let h: History = { runs: [], audits: [] };
   const film: Film = { id: "f", title: "f", genres: [], genreKeys: [], isKids: false, isIsraeli: false, isEvent: false, sources: [] };

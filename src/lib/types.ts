@@ -154,7 +154,7 @@ export interface Health {
   alerts: string[];
 }
 
-/** What one run left on the site, for the cinemas that are always here (src/scraper/history.ts). */
+/** What one run left on the site, cinema by cinema (src/scraper/history.ts). */
 export interface RunNote {
   at: string;
   by: "github" | "mac";

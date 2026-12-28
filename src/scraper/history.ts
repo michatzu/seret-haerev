@@ -1,5 +1,5 @@
 /**
- * What the site looked like after every run of the last five weeks.
+ * What the site looked like after every run of the last five weeks, cinema by cinema.
  *
  * The snapshot knows only the run before it, and some faults are only visible from further away: a
  * cinema whose next week never comes empties a day at a time, and no two runs differ by much. This is
@@ -29,10 +29,16 @@ export async function saveHistory(h: History): Promise<void> {
   await writeFile(FILE, JSON.stringify(h));
 }
 
+/** A festival's halls and a bar with a film one night: gone the week after, and nothing is wrong. */
+const PASSING = /^(?:pop|fest)-/;
+
 /** Writes this run down, and forgets what is older than five weeks. */
 export function remember(h: History, snapshot: Snapshot, by: RunNote["by"], audited?: AuditNote, now = Date.now()): History {
   const films = new Set(snapshot.films.filter((f) => !f.isEvent).map((f) => f.id));
-  const venues: RunNote["venues"] = Object.fromEntries(VENUES.map((v) => [v.id, [0, 0]]));
+  // the small halls are not in the table, so one that is gone is known from the runs that had it
+  const lately = h.runs.filter((r) => now - Date.parse(r.at) < QUIET_DAYS * 24 * HOUR);
+  const ids = [...VENUES, ...snapshot.venues].map((v) => v.id).concat(lately.flatMap((r) => Object.keys(r.venues).filter((id) => r.venues[id][0])));
+  const venues: RunNote["venues"] = Object.fromEntries(ids.filter((id) => !PASSING.test(id)).map((id) => [id, [0, 0]]));
   for (const s of snapshot.screenings) {
     const row = venues[s.venueId], wait = Date.parse(s.startsAt) - now;
     if (!row || wait <= 0 || !films.has(s.filmId)) continue;

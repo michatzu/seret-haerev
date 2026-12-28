@@ -2,8 +2,10 @@
 import type { AuditNote, History, RunNote, Snapshot } from "./types";
 
 const HOUR = 3600_000;
-/** A cinema with this much ahead has a schedule, and is missed when it is gone. A hall with a film now and then is not. */
+/** A cinema with this much ahead has a schedule worth following. A hall with a film now and then does not. */
 const REGULAR = 5;
+/** With this much, an empty schedule is a fault. With less, a small hall may simply be between two programmes. */
+const SOLID = 15;
 const USUAL_DAYS = 14;
 const USUAL_SHARE = 0.75;
 /** GitHub starts the hourly run when it can; the longest gap in two months was just over a day. */
@@ -11,11 +13,11 @@ export const MAX_DATA_HOURS = 24;
 
 const ahead = (r: RunNote, id: string) => r.venues[id]?.[0] ?? 0;
 
-/** Cinemas that had a real schedule through most of the last two weeks. */
+/** Cinemas that had a full schedule through most of the last two weeks. */
 export function usualVenues(h: History, now = Date.now()): string[] {
   const runs = h.runs.filter((r) => now - Date.parse(r.at) < USUAL_DAYS * 24 * HOUR);
   const ids = new Set(runs.flatMap((r) => Object.keys(r.venues)));
-  return [...ids].filter((id) => runs.filter((r) => ahead(r, id) >= REGULAR).length >= runs.length * USUAL_SHARE);
+  return [...ids].filter((id) => runs.filter((r) => ahead(r, id) >= SOLID).length >= runs.length * USUAL_SHARE);
 }
 
 /** What is wrong right now, as short codes. Empty when all is well. */
@@ -87,7 +89,7 @@ export function hoursWhole(h: History, now = Date.now()): number {
   let since = Date.parse(runs[0].at);
   runs.forEach((r, i) => {
     if ([...known].some((id) => !ahead(r, id))) since = i + 1 < runs.length ? Date.parse(runs[i + 1].at) : now;
-    for (const id of Object.keys(r.venues)) if (ahead(r, id) >= REGULAR) known.add(id);
+    for (const id of Object.keys(r.venues)) if (ahead(r, id) >= SOLID) known.add(id);
   });
   return (now - since) / HOUR;
 }
