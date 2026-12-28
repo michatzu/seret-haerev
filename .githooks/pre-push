@@ -1,0 +1,14 @@
+#!/bin/bash
+# Nothing goes to main, and so to the site, with a test failing. Vercel runs the same tests before it
+# builds; this only says so earlier. The data branch is a schedule and not code, and passes as it is.
+# Turned on once per clone: git config core.hooksPath .githooks
+set -euo pipefail
+main=
+while read -r _ _ remote _; do [ "$remote" = refs/heads/main ] && main=1; done
+[ -n "$main" ] || exit 0
+cd "$(git rev-parse --show-toplevel)"
+if ! out=$({ npx tsc --noEmit && npx eslint src scripts tests && npm test; } 2>&1); then
+  echo "$out" | tail -60
+  echo "not pushed: the checks above failed"
+  exit 1
+fi

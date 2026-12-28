@@ -66,6 +66,7 @@ export async function scrapeLev(days = 45): Promise<AdapterResult> {
   // shown. Saying so keeps the last one on the site (src/scraper/carry.ts).
   if (!screenings.length) throw new Error("no screenings at any Lev branch this week");
 
+  let failed = failures.length;
   // Two branches at a time, two days each: the same four requests in flight as the week above.
   await pool(LEV_BRANCHES, 2, async (b) => {
     const pending = await titlesOnSale(b.loc)
@@ -73,12 +74,12 @@ export async function scrapeLev(days = 45): Promise<AdapterResult> {
       .catch(() => null); // without the list, read the whole horizon
     for (let i = week; i < days && (pending === null || pending.size > 0); i += 2) {
       const dates = [i, i + 1].filter((n) => n < days).map((n) => ymdPlusDays(n));
-      await Promise.allSettled(dates.map((date) => readDay(b, date)));
+      failed += (await Promise.allSettled(dates.map((date) => readDay(b, date)))).filter((r) => r.status === "rejected").length;
       if (pending) for (const t of seen.get(b.venueId)!) pending.delete(t);
     }
   });
 
-  return { chain: "lev", venues: VENUES.filter((v) => v.chain === "lev"), films: [...films.values()], screenings };
+  return { chain: "lev", venues: VENUES.filter((v) => v.chain === "lev"), films: [...films.values()], screenings, missed: failed ? `${failed} days failed` : undefined };
 }
 
 /** Every film a branch is selling tickets for, by the title its schedule uses. */

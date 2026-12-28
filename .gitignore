@@ -43,4 +43,5 @@ data/enrich-cache.json
 data/poster-cache.json
 data/page-cache.json
 data/summary-cache.json
+data/history.json
 data/imdb-ratings.tsv.gz

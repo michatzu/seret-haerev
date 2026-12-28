@@ -178,5 +178,7 @@ export async function scrapeCineworld(t: Tenant, days = 60): Promise<AdapterResu
   const failed = results.filter((r) => r.status === "rejected").length;
   if (failed && failed === results.length) throw new Error(`all ${failed} day requests failed`);
 
-  return { chain: t.chain, venues, films: [...films.values()], screenings };
+  const undated = dated.filter((r) => r.status === "rejected").length;
+  const missed = failed || undated ? `${failed + undated} of ${results.length + dated.length} requests failed` : undefined;
+  return { chain: t.chain, venues, films: [...films.values()], screenings, missed };
 }

@@ -49,7 +49,9 @@ async function jlmDay(date: string): Promise<string> {
   // the page also carries today's full calendar and carousels; the day's rows sit between these two
   const start = page.indexOf("view-custom-calendar-floating-pane");
   const end = page.indexOf("link-main-calendar", start);
-  return start < 0 ? "" : page.slice(start, end < 0 ? undefined : end);
+  // a day with nothing on still has the frame it would stand in
+  if (start < 0) throw new Error("Jerusalem cinematheque: a page with no calendar in it");
+  return page.slice(start, end < 0 ? undefined : end);
 }
 
 /**
@@ -117,7 +119,7 @@ export async function scrapeJerusalemCinematheque(days = JLM_DAYS): Promise<Adap
       bookingUrl: r.order?.url ?? jlmEvent(r.node),
     };
   });
-  return { chain: "cinematheque", venues: [venue], films: [...films.values()], screenings };
+  return { chain: "cinematheque", venues: [venue], films: [...films.values()], screenings, missed: failed ? `${failed} days failed` : undefined };
 }
 
 function decode(s: string): string {
@@ -151,7 +153,7 @@ export async function scrapeHaifaCinematheque(): Promise<AdapterResult> {
   const shown: string[] = [];
   for (let page = 0; page < HAIFA_MAX_PAGES; page++) {
     const url = `${HAIFA_EVENTS}?ajax=1&lang=heb&date=${td}.${tm}.${ty}&category=trom&start=${page}&limit=7&shownEvents=${shown.join(",")}`;
-    const html = (await getText(url, { headers: { "x-requested-with": "XMLHttpRequest" } })).replace(/\s+/g, " ");
+    const html = (await getFragment(url, { headers: { "x-requested-with": "XMLHttpRequest" } })).replace(/\s+/g, " ");
     let fresh = 0;
     for (const block of html.split(/<div class=['"]portfolio [^'"]*eventContX['"]/).slice(1)) {
       const id = /data-id=['"](\d+)['"]/.exec(block)?.[1];
@@ -184,7 +186,7 @@ export async function scrapeHaifaCinematheque(): Promise<AdapterResult> {
     }
     if (!fresh) break; // an empty batch is the end of the programme
   }
-  if (shown.length && !screenings.length) throw new Error("Haifa cinematheque: no screenings parsed");
+  if (!screenings.length) throw new Error("Haifa cinematheque: no screenings parsed");
   return { chain: "cinematheque", venues: [venue], films: [...films.values()], screenings };
 }
 
@@ -288,7 +290,7 @@ export async function scrapeTelAvivCinematheque(days = HORIZON_DAYS): Promise<Ad
     });
   }
   if (dates.length && !screenings.length) throw new Error("Tel Aviv cinematheque: no screenings parsed");
-  return { chain: "cinematheque", venues: [venue], films: [...films.values()], screenings };
+  return { chain: "cinematheque", venues: [venue], films: [...films.values()], screenings, missed: failed ? `${failed} days failed` : undefined };
 }
 
 /* ---------------- Holon (WordPress REST: one post per film, showtimes in ACF) ---------------- */
@@ -549,13 +551,17 @@ export async function scrapeSderotCinematheque(days = HORIZON_DAYS): Promise<Ada
   const horizon = now + days * 864e5;
 
   // one screening per .views-row
+  if (!html.includes('<div class="views-row">')) throw new Error("Sderot cinematheque: a page with no schedule in it");
   for (const row of html.split(/<div class="views-row">/).slice(1)) {
     const time = SDEROT_TIME.exec(row);
     const titleM = SDEROT_TITLE.exec(row);
     if (!time || !titleM) continue;
     const tickets = decode(SDEROT_TICKETS.exec(row)?.[1] ?? "");
-    const event = soldById.get(/[?&]id=(\d+)/.exec(tickets)?.[1] ?? "");
-    const startsAt = event?.startsAt ?? sderotTime(time[1], +time[2], +time[3]);
+    const shown = sderotTime(time[1], +time[2], +time[3]);
+    // a row can link to another night of its film, so the shop's hour counts only for the same day
+    const linked = soldById.get(/[?&]id=(\d+)/.exec(tickets)?.[1] ?? "");
+    const event = linked && sold.find((e) => e.title === linked.title && e.startsAt.slice(0, 10) === shown.slice(0, 10) && (e === linked || linked.startsAt.slice(0, 10) !== shown.slice(0, 10)));
+    const startsAt = event?.startsAt ?? shown;
     const t = Date.parse(startsAt);
     if (!Number.isFinite(t) || t < now - 3600_000 || t > horizon) continue;
     const full = decode(titleM[1]).replace(/\s+/g, " ").trim();
@@ -576,7 +582,7 @@ export async function scrapeSderotCinematheque(days = HORIZON_DAYS): Promise<Ada
       venueId: SDEROT_VENUE,
       startsAt,
       attrs: [],
-      bookingUrl: tickets || "https://www.sderot-cin.org.il/movies",
+      bookingUrl: (event !== linked && event?.url) || tickets || "https://www.sderot-cin.org.il/movies",
       soldOut: event?.soldOut || undefined,
     });
   }

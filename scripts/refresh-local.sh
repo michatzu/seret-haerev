@@ -9,17 +9,25 @@
 #
 # It needs no paid service: Node, git, and the free TMDB key in .env.local.
 #
-# Enable it as a background job that succeeds once a day:
+# Enable it as a background job:
 #   ./scripts/refresh-local.sh --install
 # Stop it:
 #   ./scripts/refresh-local.sh --uninstall
 # Run it once, now:
 #   ./scripts/refresh-local.sh
 #
-# The job wakes every hour (and when the Mac wakes), and does nothing if today's run has already
-# succeeded. A day the Mac is off is simply a day without a run; the next morning it is on, it runs.
-# "Succeeded" means the sources only this machine can reach were actually read: a run that could not
-# reach them still publishes, but tries again an hour later.
+# The job wakes every hour (and when the Mac wakes) and has two reasons to run. One is that today's run
+# has not succeeded yet, which means the sources only this machine can reach were actually read. The
+# other is that what is published is more than MAX_AGE_HOURS old: GitHub starts its hourly job when it
+# can, which has been anything up to a day apart, and this machine is the spare. Otherwise it does
+# nothing. A day the Mac is off is simply a day without a run from here.
+#
+# The job runs only code that is on GitHub. With edits in the tree, or commits not pushed yet, it
+# waits: somebody is in the middle of something, and the site is no place to try it.
+#
+# A run that changes what is listed on purpose (a venue taken out, lectures hidden) would be held back
+# by the check in src/scraper/gate.ts, which cannot tell it from a fault:
+#   ACCEPT_CHANGES=1 ./scripts/refresh-local.sh
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -32,6 +40,7 @@ STAMP="$(git rev-parse --absolute-git-dir)/refresh-local-ok"
 TODAY=$(TZ=Asia/Jerusalem date +%F)
 # The sources the run on GitHub cannot reach, by the label the scraper reports them under.
 HOME_ONLY='["movieland","jaffa cinema"]'
+MAX_AGE_HOURS=4
 
 install_job() {
   mkdir -p "$HOME/Library/LaunchAgents"
@@ -52,16 +61,19 @@ install_job() {
 PLIST
   launchctl unload "$PLIST" 2>/dev/null || true
   launchctl load "$PLIST"
-  echo "daily refresh enabled (checked hourly). log: $LOG"
+  echo "refresh enabled (checked hourly). log: $LOG"
   exit 0
 }
 
 uninstall_job() {
   launchctl unload "$PLIST" 2>/dev/null || true
   rm -f "$PLIST"
-  echo "daily refresh disabled."
+  echo "refresh disabled."
   exit 0
 }
+
+# What the data branch holds. .github/workflows/scrape.yml lists the same files.
+FILES="snapshot history enrich-cache poster-cache geocode-cache summary-cache page-cache"
 
 DAILY=no
 case "${1:-}" in
@@ -72,9 +84,14 @@ case "${1:-}" in
   *) echo "usage: $0 [--install|--uninstall|--daily]" >&2; exit 2 ;;
 esac
 
-# Once a day is enough: the schedules change weekly, and the hourly wake-up is only a retry.
-if [ "$DAILY" = yes ] && [ "$(cat "$STAMP" 2>/dev/null || true)" = "$TODAY" ]; then
-  exit 0
+if [ "$DAILY" = yes ]; then
+  git fetch -q origin main +data:data 2>/dev/null || exit 0 # offline: nothing to compare, nowhere to publish
+  AGE=$(( ($(date +%s) - $(git log -1 --format=%ct refs/heads/data)) / 3600 ))
+  if [ "$(cat "$STAMP" 2>/dev/null || true)" = "$TODAY" ] && [ "$AGE" -lt "$MAX_AGE_HOURS" ]; then exit 0; fi
+  if [ -n "$(git status --porcelain -- src scripts package.json package-lock.json)" ] || ! git merge-base --is-ancestor HEAD origin/main; then
+    echo "--- $(date -u +%Y-%m-%dT%H:%M:%SZ) the tree has work that is not on GitHub; not running it"
+    exit 0
+  fi
 fi
 
 # A snapshot this machine has edited by hand is not ours to overwrite or to publish.
@@ -94,7 +111,8 @@ if ! git fetch -q origin +data:data; then
   echo "--- could not fetch the published data; not publishing" >&2
   exit 1
 fi
-for f in snapshot enrich-cache poster-cache geocode-cache summary-cache page-cache; do
+PUBLISHED=$(git rev-parse refs/heads/data)
+for f in $FILES; do
   # a file the branch does not have yet is left as it is here, not emptied
   if git cat-file -e "data:$f.json" 2>/dev/null; then git show "data:$f.json" > "data/$f.json"; fi
 done
@@ -108,24 +126,29 @@ HOME_ONLY_READ=$(node -e '
 
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
-cp data/snapshot.json data/enrich-cache.json data/poster-cache.json data/geocode-cache.json data/summary-cache.json data/page-cache.json "$STAGE/" 2>/dev/null || cp data/snapshot.json "$STAGE/"
+for f in $FILES; do if [ -f "data/$f.json" ]; then cp "data/$f.json" "$STAGE/"; fi; done
 # this branch holds data, not an app: tell Vercel not to try to build it
 cp vercel.json "$STAGE/"
-(
-  cd "$STAGE"
-  git init -q -b data
-  git config user.name "seret-haerev bot"
-  git config user.email "bot@users.noreply.github.com"
-  git add -A
-  git commit -q -m "data: $(date -u +%Y-%m-%dT%H:%MZ) (local)"
-  git push -q --force "$(git -C "$ROOT" remote get-url origin)" data
-)
+# Only over what this run started from. If the other machine has published in the meantime, its
+# schedule is as fresh as this one, and overwriting it would lose what only it had read.
+if ! (
+  cd "$STAGE" &&
+  git init -q -b data &&
+  git config user.name "seret-haerev bot" &&
+  git config user.email "bot@users.noreply.github.com" &&
+  git add -A &&
+  git commit -q -m "data: $(date -u +%Y-%m-%dT%H:%MZ) (local)" &&
+  git push -q --force-with-lease="data:$PUBLISHED" "$(git -C "$ROOT" remote get-url origin)" data
+); then PUBLISHED=""; fi
 
 # Leave the working tree as it was found.
 [ "$SNAPSHOT_WAS_CLEAN" = yes ] && git checkout -q -- data/snapshot.json
 [ "$GEOCODE_WAS_CLEAN" = yes ] && git checkout -q -- data/geocode-cache.json
 
-if [ "$HOME_ONLY_READ" = yes ]; then
+if [ -z "$PUBLISHED" ]; then
+  echo "--- not published: another run published first, or GitHub refused; trying again in an hour" >&2
+  exit 1
+elif [ "$HOME_ONLY_READ" = yes ]; then
   echo "$TODAY" > "$STAMP"
   echo "--- published"
 else

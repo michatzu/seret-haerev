@@ -390,6 +390,7 @@ function parseSummary(summary: string): { title: string; venue: string } | null 
 
 async function fromSecretTelAviv(days: number): Promise<{ venues: Venue[]; films: RawFilm[]; screenings: RawScreening[] }> {
   const text = await getText(ICAL_URL, { headers: { "user-agent": UA, accept: "text/calendar,*/*" } }, 45_000);
+  if (!text.includes("BEGIN:VCALENDAR")) throw new Error("Secret Tel Aviv: not a calendar");
   const films = new Map<string, RawFilm>();
   const screenings: RawScreening[] = [];
   const venues = new Map<string, Venue>();

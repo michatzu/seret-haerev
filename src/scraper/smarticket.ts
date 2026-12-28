@@ -233,9 +233,7 @@ function cleanTitle(t: string): string {
 
 export async function scrapeSmarticket(): Promise<AdapterResult> {
   const parts = await Promise.allSettled(TENANTS.map(scrapeTenant));
-  for (const [i, p] of parts.entries()) {
-    if (p.status === "rejected") console.warn(`  smarticket ${TENANTS[i].tenant} failed:`, p.reason instanceof Error ? p.reason.message : p.reason);
-  }
+  const failed = parts.flatMap((p, i) => (p.status === "rejected" ? [`${TENANTS[i].tenant} (${p.reason instanceof Error ? p.reason.message.slice(0, 60) : p.reason})`] : []));
   const ok = parts.filter((p): p is PromiseFulfilledResult<AdapterResult> => p.status === "fulfilled").map((p) => p.value);
   if (!ok.length) throw new Error("every smarticket tenant failed");
   return {
@@ -243,6 +241,7 @@ export async function scrapeSmarticket(): Promise<AdapterResult> {
     venues: ok.flatMap((r) => r.venues),
     films: ok.flatMap((r) => r.films),
     screenings: ok.flatMap((r) => r.screenings),
+    missed: failed.length ? failed.join(", ") : undefined,
   };
 }
 

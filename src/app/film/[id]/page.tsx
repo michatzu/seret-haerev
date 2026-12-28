@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Hero } from "@/components/film/Hero";
 import { VenueCard } from "@/components/film/VenueCard";
+import { ScheduleAge } from "@/components/Freshness";
 import { TimePill, screeningTag } from "@/components/TimePill";
 import { FilterSentence } from "@/components/FilterSentence";
 import { LazyGroup } from "@/components/LazyGroup";
@@ -63,6 +64,12 @@ export default async function FilmPage(props: PageProps<"/film/[id]">) {
   const rest = [...near.slice(OPEN_VENUES), ...far];
   const listSearch = queryToSearch({ ...q, kids: false, small: false, far: false, venues: q.venues });
   const multiDay = isMultiDay(q.day);
+  const card = (v: (typeof venues)[number]) => {
+    const since = data.snapshot.carried?.[v.venue.id];
+    return multiDay
+      ? <WeekVenue key={v.venue.id} v={v} film={film.title} since={since} now={now} />
+      : <VenueCard key={v.venue.id} venue={v.venue} distanceKm={v.distanceKm} screenings={v.screenings} film={film.title} since={since} now={now} />;
+  };
 
   return (
     <>
@@ -88,9 +95,9 @@ export default async function FilmPage(props: PageProps<"/film/[id]">) {
         )}
 
         <div className="flex flex-col gap-2.5">
-          {open.map((v) => (multiDay ? <WeekVenue key={v.venue.id} v={v} film={film.title} /> : <VenueCard key={v.venue.id} venue={v.venue} distanceKm={v.distanceKm} screenings={v.screenings} film={film.title} />))}
+          {open.map(card)}
           <LazyGroup label={near.length > OPEN_VENUES ? "עוד בתי קולנוע" : "מוקרן רחוק יותר"} count={rest.length} param="far" open={q.far}>
-            {q.far && rest.map((v) => (multiDay ? <WeekVenue key={v.venue.id} v={v} film={film.title} /> : <VenueCard key={v.venue.id} venue={v.venue} distanceKm={v.distanceKm} screenings={v.screenings} film={film.title} />))}
+            {q.far && rest.map(card)}
           </LazyGroup>
         </div>
       </main>
@@ -99,7 +106,7 @@ export default async function FilmPage(props: PageProps<"/film/[id]">) {
 }
 
 /** Week view: one row per day inside the venue card. */
-function WeekVenue({ v, film }: { film: string; v: { venue: { id: string; name: string }; distanceKm: number; screenings: Screening[] } }) {
+function WeekVenue({ v, film, since, now }: { film: string; since?: string; now: Date; v: { venue: { id: string; name: string }; distanceKm: number; screenings: Screening[] } }) {
   const byDay = new Map<string, Screening[]>();
   for (const s of v.screenings) {
     const k = ymdInIsrael(new Date(s.startsAt));
@@ -107,9 +114,10 @@ function WeekVenue({ v, film }: { film: string; v: { venue: { id: string; name: 
   }
   return (
     <div className="flex flex-col gap-2.5 rounded-xl border border-line bg-card p-3.5">
-      <div className="flex items-baseline gap-2">
+      <div className="flex flex-wrap items-baseline gap-x-2">
         <span className="text-[15px] font-semibold text-ink">{v.venue.name}</span>
         <span className="text-[13px] text-muted">{formatDistance(v.distanceKm)}</span>
+        <ScheduleAge since={since} now={now} />
       </div>
       <div className="flex flex-col gap-2">
         {[...byDay.entries()].map(([day, ss]) => (

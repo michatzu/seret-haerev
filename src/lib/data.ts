@@ -116,6 +116,18 @@ async function refresh(): Promise<Loaded> {
   throw failed;
 }
 
+/** Another file published beside the snapshot, such as history.json. Read afresh each time: few pages ask for one. */
+export async function readBeside<T>(name: string): Promise<T | null> {
+  try {
+    if (!REMOTE) return JSON.parse(await readFile(path.join(process.cwd(), "data", name), "utf8")) as T;
+    const headers: Record<string, string> = TOKEN ? { authorization: `Bearer ${TOKEN}` } : {};
+    const res = await fetch(REMOTE.replace(/[^/]+$/, name), { cache: "no-store", headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    return res.ok ? ((await res.json()) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Loads the snapshot: the remote URL, re-read at most every ten minutes, else data/snapshot.json (re-read when it changes). */
 export async function getData(): Promise<Loaded> {
   if (REMOTE) {

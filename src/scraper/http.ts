@@ -23,7 +23,21 @@ const BROWSER_HEADERS: Record<string, string> = {
   "upgrade-insecure-requests": "1",
 };
 
+/** A server that stumbles is asked once more, a moment later. One that refuses is not. */
+const RETRY_MS = Number(process.env.RETRY_MS ?? 1500);
+class Refused extends Error {}
+
 export async function getText(url: string, init: RequestInit = {}, timeoutMs = 25_000): Promise<string> {
+  try {
+    return await getOnce(url, init, timeoutMs);
+  } catch (e) {
+    if (e instanceof Refused) throw e;
+    await new Promise((r) => setTimeout(r, RETRY_MS));
+    return getOnce(url, init, timeoutMs);
+  }
+}
+
+async function getOnce(url: string, init: RequestInit, timeoutMs: number): Promise<string> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -32,6 +46,7 @@ export async function getText(url: string, init: RequestInit = {}, timeoutMs = 2
       signal: ctrl.signal,
       headers: { ...BROWSER_HEADERS, ...(init.headers ?? {}) },
     });
+    if (res.status >= 400 && res.status < 500) throw new Refused(`HTTP ${res.status} for ${url}`);
     if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
     return await res.text();
   } finally {
