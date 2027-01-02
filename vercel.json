@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "npm test && npm run build",
+  "git": {
+    "deploymentEnabled": {
+      "data": false
+    }
+  }
+}
